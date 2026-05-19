@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>合同智能审核助手</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #f4f7f9;
+            margin: 0;
+            padding: 2rem;
+            color: #2c3e50;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        .card {
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+            padding: 2rem;
+            margin-bottom: 2rem;
+        }
+        h1 {
+            font-size: 1.8rem;
+            color: #1e466e;
+            margin-top: 0;
+        }
+        .upload-area {
+            border: 2px dashed #bdc3c7;
+            border-radius: 12px;
+            background: #fafcfd;
+            padding: 2rem;
+            text-align: center;
+            transition: all 0.2s ease;
+            cursor: pointer;
+        }
+        .upload-area.drag-over {
+            border-color: #3498db;
+            background: #edf5fc;
+        }
+        .upload-icon {
+            font-size: 48px;
+            margin-bottom: 1rem;
+        }
+        .upload-btn {
+            background: #3498db;
+            color: white;
+            border: none;
+            padding: 10px 24px;
+            border-radius: 40px;
+            font-size: 1rem;
+            cursor: pointer;
+            margin-top: 1rem;
+            transition: background 0.2s;
+        }
+        .upload-btn:hover {
+            background: #2980b9;
+        }
+        .file-info {
+            margin-top: 1rem;
+            font-size: 0.9rem;
+            color: #7f8c8d;
+        }
+        .loading {
+            display: none;
+            text-align: center;
+            padding: 2rem;
+        }
+        .spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 1rem;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .result-area {
+            background: #f8f9fa;
+            border-radius: 12px;
+            padding: 1rem;
+            font-family: 'Segoe UI', monospace;
+            font-size: 0.95rem;
+            line-height: 1.5;
+            border: 1px solid #e9ecef;
+            max-height: 600px;
+            overflow-y: auto;
+        }
+        .error {
+            color: #e74c3c;
+            background: #fef3f2;
+            border: 1px solid #fcd9d7;
+            border-radius: 8px;
+            padding: 1rem;
+        }
+        hr {
+            margin: 2rem 0;
+            border: none;
+            border-top: 1px solid #ecf0f1;
+        }
+        footer {
+            text-align: center;
+            font-size: 0.8rem;
+            color: #95a5a6;
+            margin-top: 2rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="card">
+            <h1>📄 合同智能审核助手</h1>
+            <p>上传合同文件（支持 .docx 或 .pdf），系统将自动进行常识风险识别和联东业务经验风险识别，并生成专业审核意见。</p>
+            <div id="uploadArea" class="upload-area">
+                <div class="upload-icon">📂</div>
+                <div>点击或拖拽文件至此区域上传</div>
+                <div class="file-info">支持 .docx, .pdf 格式，文件大小不超过10MB</div>
+                <button id="fileInputBtn" class="upload-btn">选择文件</button>
+                <input type="file" id="fileInput" accept=".docx,.pdf" style="display: none;">
+            </div>
+            <div id="loading" class="loading">
+                <div class="spinner"></div>
+                <div>正在智能审核中，请稍候...</div>
+            </div>
+        </div>
+
+        <div id="resultCard" class="card" style="display: none;">
+            <h2>✨ 审核报告</h2>
+            <div id="resultContent" class="result-area"></div>
+        </div>
+        <footer>
+            本工具使用 DeepSeek API 提供智能分析，不存储任何文件。<br>
+            <span id="errorMsg" style="color: #e74c3c; display: none;"></span>
+        </footer>
+    </div>
+
+    <script>
+        const uploadArea = document.getElementById('uploadArea');
+        const fileInput = document.getElementById('fileInput');
+        const fileInputBtn = document.getElementById('fileInputBtn');
+        const loadingDiv = document.getElementById('loading');
+        const resultCard = document.getElementById('resultCard');
+        const resultContent = document.getElementById('resultContent');
+        const errorMsgSpan = document.getElementById('errorMsg');
+
+        function showError(msg) {
+            errorMsgSpan.textContent = msg;
+            errorMsgSpan.style.display = 'block';
+            setTimeout(() => { errorMsgSpan.style.display = 'none'; }, 5000);
+        }
+
+        async function uploadFile(file) {
+            if (!file) return;
+            
+            const allowedTypes = ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
+            if (!allowedTypes.includes(file.type)) {
+                showError('不支持的文件格式，请上传 .docx 或 .pdf 文件。');
+                return;
+            }
+            if (file.size > 10 * 1024 * 1024) {
+                showError('文件大小不能超过10MB。');
+                return;
+            }
+
+            loadingDiv.style.display = 'block';
+            resultCard.style.display = 'none';
+            errorMsgSpan.style.display = 'none';
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(errorData.detail || '请求失败');
+                }
+
+                const result = await response.text();
+                resultContent.innerHTML = result;
+                resultCard.style.display = 'block';
+            } catch (error) {
+                console.error('Upload error:', error);
+                showError(error.message || '网络错误，请检查服务是否启动。');
+            } finally {
+                loadingDiv.style.display = 'none';
+            }
+        }
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length) {
+                uploadFile(e.target.files[0]);
+            }
+        });
+
+        fileInputBtn.addEventListener('click', () => {
+            fileInput.click();
+        });
+
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            uploadArea.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            uploadArea.addEventListener(eventName, () => {
+                uploadArea.classList.add('drag-over');
+            }, false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            uploadArea.addEventListener(eventName, () => {
+                uploadArea.classList.remove('drag-over');
+            }, false);
+        });
+
+        uploadArea.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            if (files.length) {
+                uploadFile(files[0]);
+            }
+        });
+    </script>
+</body>
+</html>

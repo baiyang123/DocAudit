@@ -1,0 +1,94 @@
+# audit_engine.py
+import time
+import requests
+from fastapi import HTTPException
+from config import DEEPSEEK_API_KEY, DEEPSEEK_API_URL, LIANDONG_KNOWLEDGE
+
+def build_audit_prompt(contract_text: str) -> str:
+    max_len = 8000
+    truncated_text = contract_text[:max_len]
+    if len(contract_text) > max_len:
+        truncated_text += "\n...(合同过长，已截取前8000字符)"
+    print(f"[提示词] 原始文本长度: {len(contract_text)}，截取后长度: {len(truncated_text)}")
+    
+    prompt = f"""
+你是一位资深的合同审核专家，精通中国《民法典》及商业惯例，并且熟悉联东园区的业务规则。
+请严格按照以下要求对用户上传的合同文本进行全面审核。
+
+【审核任务】
+1.  **常识风险识别**：基于通用的法律常识和商业惯例，识别合同中的潜在风险。
+2.  **联东业务经验识别**：结合以下【联东业务经验库】，判断合同条款是否与联东的常规业务要求相符，并指出风险点。
+3.  **给出修改建议**：为识别出的每条风险提供具体、可操作的修改建议。
+4.  **输出审核意见**：生成一份清晰的最终审核结论。
+
+【联东业务经验库】
+{LIANDONG_KNOWLEDGE}
+
+【合同文本】
+{truncated_text}
+
+【输出格式要求】
+1.  你的回答必须是一个结构化的中文文本，包含以下清晰的段落：
+    - **一、风险审核明细**
+      以列表形式列出所有风险点，每条风险请按格式：`风险等级：【高/中/低】- 【风险来源：常识/联东业务经验】- 涉及条款：[条款原文片段]`，然后换行写明风险描述和建议。
+    - **二、总体审核意见**
+      用一段自然语言总结对该合同的整体看法，明确指出是否建议签署，以及必须修改的关键点。
+
+2.  语言要专业、严谨、易懂，不要输出JSON格式。
+"""
+    print(f"[提示词] 构建完成，总长度: {len(prompt)} 字符")
+    return prompt
+
+def call_deepseek_api(prompt: str) -> str:
+    if not DEEPSEEK_API_KEY:
+        print("[API错误] DeepSeek API Key 未配置")
+        raise HTTPException(status_code=500, detail="DeepSeek API Key 未配置")
+
+    headers = {
+        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+        "Content-Type": "application/json"
+    }
+
+    payload = {
+        "model": "deepseek-chat",
+        "messages": [
+            {"role": "system", "content": "你是一个专业的法务审核助手，擅长合同风险分析和给出修改建议。"},
+            {"role": "user", "content": prompt}
+        ],
+        "temperature": 0.3,
+        "stream": False
+    }
+
+    print(f"[API] 正在调用 DeepSeek API，提示词长度: {len(prompt)}，超时: 60秒")
+    start = time.time()
+    try:
+        response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=60)
+        elapsed = time.time() - start
+        print(f"[API] 响应状态码: {response.status_code}，耗时: {elapsed:.2f} 秒")
+        response.raise_for_status()
+        result = response.json()
+        content = result["choices"][0]["message"]["content"]
+        print(f"[API] 成功获取审核结果，长度: {len(content)} 字符")
+        return content
+    except requests.exceptions.RequestException as e:
+        print(f"[API] 请求异常: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"调用DeepSeek API失败：{str(e)}")
+    except (KeyError, IndexError) as e:
+        print(f"[API] 响应解析异常: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"解析DeepSeek API响应失败：{str(e)}")
+
+def audit_contract(file_content: bytes, filename: str) -> str:
+    from document_parser import extract_contract_text
+    print(f"[审核流程] 开始处理文件: {filename}")
+    # 1. 提取文本
+    contract_text = extract_contract_text(file_content, filename)
+    if not contract_text or len(contract_text.strip()) < 20:
+        print(f"[审核流程] 文本内容过少，长度: {len(contract_text) if contract_text else 0}")
+        raise HTTPException(status_code=400, detail="文件内容过少或无法解析，请检查文件是否完整。")
+    print(f"[审核流程] 文本提取成功，长度: {len(contract_text)} 字符")
+    # 2. 构建提示词
+    prompt = build_audit_prompt(contract_text)
+    # 3. 调用API
+    result = call_deepseek_api(prompt)
+    print(f"[审核流程] 审核完成，结果长度: {len(result)} 字符")
+    return result
