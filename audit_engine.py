@@ -1,11 +1,16 @@
 # audit_engine.py
 import time
 import requests
+import concurrent.futures
 from fastapi import HTTPException
 from config import DEEPSEEK_API_KEY, DEEPSEEK_API_URL, LIANDONG_KNOWLEDGE
 
 # 测试模式：使用 Mock 响应（不需要实际 API 调用）
 USE_MOCK = False
+
+# 分拆审核配置
+MAX_CHUNK_CHARS = 3000  # 每个片段最大字符数
+OVERLAP_CHARS = 300     # 重叠字符数
 
 def build_audit_prompt(contract_text: str) -> str:
     max_len = 8000
@@ -41,6 +46,92 @@ def build_audit_prompt(contract_text: str) -> str:
 """
     print(f"[提示词] 构建完成，总长度：{len(prompt)} 字符")
     return prompt
+
+def build_summary_prompt(chunk_results: list) -> str:
+    """构建汇总提示词"""
+    results_text = "\n\n".join([f"【片段 {i+1} 审核结果】\n{result}" for i, result in enumerate(chunk_results)])
+    
+    prompt = f"""
+你是一位资深的合同审核专家，精通中国《民法典》及商业惯例，并且熟悉联东园区的业务规则。
+
+【任务】
+请基于以下各个片段的审核结果，生成一份完整的、统一的合同审核报告。
+
+【片段审核结果汇总】
+{results_text}
+
+【输出要求】
+1. 综合所有片段的审核结果，去重并合并相同或相似的风险点
+2. 按照风险等级（高、中、低）排序输出
+3. 输出格式：
+   - **一、风险审核明细**
+     列出所有合并后的风险点
+   - **二、总体审核意见**
+     对整个合同给出综合评价和建议
+4. 语言专业、严谨、易懂
+"""
+    print(f"[汇总提示词] 构建完成，总长度：{len(prompt)} 字符")
+    return prompt
+
+def split_contract(text: str) -> list:
+    """
+    智能切分合同文本
+    :param text: 合同文本
+    :return: 切分后的片段列表
+    """
+    if len(text) <= MAX_CHUNK_CHARS:
+        print(f"[切分] 文本长度 {len(text)} <= {MAX_CHUNK_CHARS}，无需切分")
+        return [text]
+    
+    print(f"[切分] 开始智能切分，文本长度：{len(text)} 字符")
+    
+    chunks = []
+    start = 0
+    min_segment_length = int(MAX_CHUNK_CHARS * 0.8)
+    
+    # 分隔符优先级（从强到弱）
+    delimiters = ['\n\n', '\n', '。', '！', '？', '；', '.', '!', '?', ';']
+    
+    while start < len(text):
+        end = start + MAX_CHUNK_CHARS
+        
+        if end >= len(text):
+            chunks.append(text[start:])
+            break
+        
+        # 寻找合适的分隔符
+        found_delimiter = False
+        for delimiter in delimiters:
+            # 在 [start + min_segment_length, end] 范围内查找分隔符
+            search_start = start + min_segment_length
+            search_end = end
+            
+            # 从后往前找，优先选择靠近 end 的分隔符
+            pos = text.rfind(delimiter, search_start, search_end)
+            
+            if pos != -1:
+                # 找到分隔符，调整 end 到分隔符之后
+                end = pos + len(delimiter)
+                found_delimiter = True
+                break
+        
+        # 如果没找到合适的分隔符，直接截断
+        if not found_delimiter:
+            end = start + MAX_CHUNK_CHARS
+        
+        chunk = text[start:end]
+        chunks.append(chunk)
+        print(f"[切分] 生成片段 {len(chunks)}，长度：{len(chunk)} 字符")
+        
+        # 更新 start，保留重叠区域
+        start = end - OVERLAP_CHARS
+        
+        # 防止无限循环
+        if start >= len(text) or start <= 0:
+            break
+    
+    print(f"[切分] 完成，共生成 {len(chunks)} 个片段")
+    return chunks
 
 def call_deepseek_api(prompt: str) -> str:
     if USE_MOCK:
@@ -162,6 +253,14 @@ def call_deepseek_api_stream(prompt: str):
         print(f"[API] 流式请求异常：{str(e)}")
         raise HTTPException(status_code=500, detail=f"调用 DeepSeek API 失败：{str(e)}")
 
+def audit_chunk(chunk_text: str, chunk_index: int, total_chunks: int) -> str:
+    """审核单个片段"""
+    print(f"[分拆审核] 正在分析第 {chunk_index+1} 个片段，共 {total_chunks} 个片段")
+    prompt = build_audit_prompt(chunk_text)
+    result = call_deepseek_api(prompt)
+    print(f"[分拆审核] 第 {chunk_index+1} 个片段审核完成")
+    return result
+
 def audit_contract(file_content: bytes, filename: str) -> str:
     from document_parser import extract_contract_text
     print(f"[审核流程] 开始处理文件：{filename}")
@@ -257,3 +356,109 @@ def audit_contract_stream_with_rules(file_content: bytes, filename: str):
     for chunk in call_deepseek_api_stream(prompt):
         chunk_html = chunk.replace("\n", "<br>")
         yield chunk_html
+
+def audit_contract_chunked_stream(file_content: bytes, filename: str):
+    """
+    分拆审核流式接口
+    1. 切分合同为多个片段
+    2. 并发审核所有片段
+    3. 汇总结果并流式输出
+    """
+    from document_parser import extract_contract_text
+    from rules import run_rule_audit
+    
+    print(f"[分拆审核] 开始处理文件：{filename}")
+    
+    # 1. 提取文本
+    contract_text = extract_contract_text(file_content, filename)
+    if not contract_text or len(contract_text.strip()) < 20:
+        print(f"[分拆审核] 文本内容过少，长度：{len(contract_text) if contract_text else 0}")
+        raise HTTPException(status_code=400, detail="文件内容过少或无法解析，请检查文件是否完整。")
+    print(f"[分拆审核] 文本提取成功，长度：{len(contract_text)} 字符")
+    
+    # 2. 规则审核
+    print(f"[分拆审核] 开始规则审核...")
+    rule_results = run_rule_audit(contract_text)
+    print(f"[分拆审核] 规则审核完成，发现 {len(rule_results)} 个问题")
+    
+    # 生成规则审核结果的 HTML
+    rule_html = "<h3>📋 规则审核结果</h3>"
+    if rule_results:
+        rule_html += "<div style='margin-bottom: 20px; padding: 15px; background: #fff3cd; border-radius: 8px;'>"
+        rule_html += f"<p><strong>发现 {len(rule_results)} 个潜在问题：</strong></p>"
+        rule_html += "<ul style='margin: 0; padding-left: 20px;'>"
+        for rule in rule_results:
+            level_color = "red" if rule["level"] == "高" else "orange" if rule["level"] == "中" else "blue"
+            rule_html += f"<li style='margin: 8px 0;'>"
+            rule_html += f"<span style='color: {level_color}; font-weight: bold;'>【{rule['level']}】</span> "
+            rule_html += f"<strong>{rule['name']}</strong><br>"
+            rule_html += f"<span style='color: #666; font-size: 0.9em;'>{rule['description']}</span><br>"
+            rule_html += f"<span style='color: #27ae60; font-size: 0.9em;'>建议：{rule['suggestion']}</span>"
+            rule_html += "</li>"
+        rule_html += "</ul></div>"
+    else:
+        rule_html += "<div style='margin-bottom: 20px; padding: 15px; background: #d4edda; border-radius: 8px;'>"
+        rule_html += "<p><strong>✅ 规则审核通过，未发现明显问题</strong></p></div>"
+    
+    # 输出规则审核结果
+    yield rule_html
+    yield "<hr style='margin: 20px 0; border: none; border-top: 1px solid #ddd;'>"
+    
+    # 3. 智能切分
+    chunks = split_contract(contract_text)
+    total_chunks = len(chunks)
+    
+    # 如果只有一个片段，直接审核
+    if total_chunks == 1:
+        yield "<h3>🤖 AI 智能审核结果</h3>"
+        prompt = build_audit_prompt(contract_text)
+        for chunk in call_deepseek_api_stream(prompt):
+            chunk_html = chunk.replace("\n", "<br>")
+            yield chunk_html
+        return
+    
+    # 4. 并发审核所有片段
+    yield f"<h3>⚡ 正在分拆审核（共 {total_chunks} 个片段）</h3>"
+    yield "<div style='margin-bottom: 20px; padding: 15px; background: #e3f2fd; border-radius: 8px;'>"
+    
+    chunk_results = []
+    
+    def audit_with_progress(chunk_text, chunk_index):
+        # 发送进度提示到前端
+        yield f"<p>正在分析第 <strong>{chunk_index+1}</strong> 个片段...</p>"
+        result = audit_chunk(chunk_text, chunk_index, total_chunks)
+        return result
+    
+    # 使用线程池并发审核
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(total_chunks, 4)) as executor:
+        # 提交所有任务
+        futures = []
+        for i, chunk in enumerate(chunks):
+            future = executor.submit(audit_chunk, chunk, i, total_chunks)
+            futures.append((i, future))
+        
+        # 按顺序收集结果
+        completed_count = 0
+        for i, future in futures:
+            result = future.result()
+            chunk_results.append(result)
+            completed_count += 1
+            yield f"<p>第 <strong>{i+1}</strong> 个片段分析完成 ({completed_count}/{total_chunks})</p>"
+    
+    yield "</div>"
+    yield "<hr style='margin: 20px 0; border: none; border-top: 1px solid #ddd;'>"
+    
+    # 5. 汇总审核结果
+    yield "<h3>📊 汇总审核报告</h3>"
+    yield "<div style='margin-bottom: 15px; padding: 10px; background: #f3e5f5; border-radius: 8px;'>"
+    yield "<p>正在生成汇总报告...</p>"
+    yield "</div>"
+    
+    summary_prompt = build_summary_prompt(chunk_results)
+    
+    # 6. 流式输出汇总结果
+    for chunk in call_deepseek_api_stream(summary_prompt):
+        chunk_html = chunk.replace("\n", "<br>")
+        yield chunk_html
+    
+    print(f"[分拆审核] 完成")

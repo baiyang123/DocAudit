@@ -112,6 +112,19 @@
             color: #95a5a6;
             margin-top: 2rem;
         }
+        .audit-options {
+            margin-bottom: 1.5rem;
+            padding: 1rem;
+            background: #f8f9fa;
+            border-radius: 8px;
+        }
+        .audit-options label {
+            margin-right: 1.5rem;
+            cursor: pointer;
+        }
+        .audit-options input[type="radio"] {
+            margin-right: 0.5rem;
+        }
     </style>
 </head>
 <body>
@@ -119,6 +132,19 @@
         <div class="card">
             <h1>📄 合同智能审核助手</h1>
             <p>上传合同文件（支持 .docx、.pdf 或图片），系统将自动进行常识风险识别和联东业务经验风险识别，并生成专业审核意见。</p>
+            
+            <div class="audit-options">
+                <strong>审核模式：</strong>
+                <label>
+                    <input type="radio" name="auditMode" value="normal" checked>
+                    标准审核（适合短合同）
+                </label>
+                <label>
+                    <input type="radio" name="auditMode" value="chunked">
+                    分拆审核（适合长合同，自动切分并发分析）
+                </label>
+            </div>
+
             <div id="uploadArea" class="upload-area">
                 <div class="upload-icon">📂</div>
                 <div>点击或拖拽文件至此区域上传</div>
@@ -157,6 +183,16 @@
             setTimeout(() => { errorMsgSpan.style.display = 'none'; }, 5000);
         }
 
+        function getAuditMode() {
+            const radios = document.querySelectorAll('input[name="auditMode"]');
+            for (const radio of radios) {
+                if (radio.checked) {
+                    return radio.value;
+                }
+            }
+            return 'normal';
+        }
+
         async function uploadFile(file) {
             if (!file) return;
             
@@ -190,8 +226,11 @@
             const formData = new FormData();
             formData.append('file', file);
 
+            const auditMode = getAuditMode();
+            const url = auditMode === 'chunked' ? '/upload/chunked' : '/upload/stream';
+
             try {
-                const response = await fetch('/upload/stream', {
+                const response = await fetch(url, {
                     method: 'POST',
                     body: formData
                 });

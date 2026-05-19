@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
-from audit_engine import audit_contract, audit_contract_stream_with_rules
+from audit_engine import audit_contract, audit_contract_stream_with_rules, audit_contract_chunked_stream
 
 app = FastAPI()
 
@@ -62,7 +62,6 @@ async def generate_stream(file_content: bytes, filename: str):
     try:
         for chunk in audit_contract_stream_with_rules(file_content, filename):
             yield chunk
-            # 确保立即发送数据
             await asyncio.sleep(0)
     except HTTPException as e:
         yield f"<span style='color: red;'>错误：{e.detail}</span>"
@@ -75,6 +74,23 @@ async def upload_file_stream(file: UploadFile = File(...)):
     content = await file.read()
     print(f"[INFO] 读取文件内容，大小：{len(content)} 字节")
     return StreamingResponse(generate_stream(content, file.filename), media_type="text/html")
+
+async def generate_chunked_stream(file_content: bytes, filename: str):
+    try:
+        for chunk in audit_contract_chunked_stream(file_content, filename):
+            yield chunk
+            await asyncio.sleep(0)
+    except HTTPException as e:
+        yield f"<span style='color: red;'>错误：{e.detail}</span>"
+    except Exception as e:
+        yield f"<span style='color: red;'>未知错误：{str(e)}</span>"
+
+@app.post("/upload/chunked")
+async def upload_file_chunked(file: UploadFile = File(...)):
+    print(f"\n[INFO] 收到分拆审核请求：{file.filename} (类型：{file.content_type})")
+    content = await file.read()
+    print(f"[INFO] 读取文件内容，大小：{len(content)} 字节")
+    return StreamingResponse(generate_chunked_stream(content, file.filename), media_type="text/html")
 
 if __name__ == "__main__":
     print("[INFO] 启动合同审核服务...")
