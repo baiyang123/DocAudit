@@ -118,13 +118,13 @@
     <div class="container">
         <div class="card">
             <h1>📄 合同智能审核助手</h1>
-            <p>上传合同文件（支持 .docx 或 .pdf），系统将自动进行常识风险识别和联东业务经验风险识别，并生成专业审核意见。</p>
+            <p>上传合同文件（支持 .docx、.pdf 或图片），系统将自动进行常识风险识别和联东业务经验风险识别，并生成专业审核意见。</p>
             <div id="uploadArea" class="upload-area">
                 <div class="upload-icon">📂</div>
                 <div>点击或拖拽文件至此区域上传</div>
-                <div class="file-info">支持 .docx, .pdf 格式，文件大小不超过10MB</div>
+                <div class="file-info">支持 .docx, .pdf, .jpg, .png, .gif, .bmp 格式，文件大小不超过10MB</div>
                 <button id="fileInputBtn" class="upload-btn">选择文件</button>
-                <input type="file" id="fileInput" accept=".docx,.pdf" style="display: none;">
+                <input type="file" id="fileInput" accept=".docx,.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tiff" style="display: none;">
             </div>
             <div id="loading" class="loading">
                 <div class="spinner"></div>
@@ -160,9 +160,22 @@
         async function uploadFile(file) {
             if (!file) return;
             
-            const allowedTypes = ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
-            if (!allowedTypes.includes(file.type)) {
-                showError('不支持的文件格式，请上传 .docx 或 .pdf 文件。');
+            const allowedTypes = [
+                'application/pdf', 
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'image/jpeg',
+                'image/png',
+                'image/gif',
+                'image/bmp',
+                'image/tiff'
+            ];
+            const allowedExtensions = ['.docx', '.pdf', '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tiff'];
+            
+            const fileName = file.name.toLowerCase();
+            const hasValidExtension = allowedExtensions.some(ext => fileName.endsWith(ext));
+            
+            if (!allowedTypes.includes(file.type) && !hasValidExtension) {
+                showError('不支持的文件格式，请上传 .docx、.pdf 或图片文件。');
                 return;
             }
             if (file.size > 10 * 1024 * 1024) {

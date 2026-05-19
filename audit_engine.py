@@ -4,12 +4,15 @@ import requests
 from fastapi import HTTPException
 from config import DEEPSEEK_API_KEY, DEEPSEEK_API_URL, LIANDONG_KNOWLEDGE
 
+# 测试模式：使用 Mock 响应（不需要实际 API 调用）
+USE_MOCK = False
+
 def build_audit_prompt(contract_text: str) -> str:
     max_len = 8000
     truncated_text = contract_text[:max_len]
     if len(contract_text) > max_len:
         truncated_text += "\n...(合同过长，已截取前8000字符)"
-    print(f"[提示词] 原始文本长度: {len(contract_text)}，截取后长度: {len(truncated_text)}")
+    print(f"[提示词] 原始文本长度：{len(contract_text)}，截取后长度：{len(truncated_text)}")
     
     prompt = f"""
 你是一位资深的合同审核专家，精通中国《民法典》及商业惯例，并且熟悉联东园区的业务规则。
@@ -36,12 +39,26 @@ def build_audit_prompt(contract_text: str) -> str:
 
 2.  语言要专业、严谨、易懂，不要输出JSON格式。
 """
-    print(f"[提示词] 构建完成，总长度: {len(prompt)} 字符")
+    print(f"[提示词] 构建完成，总长度：{len(prompt)} 字符")
     return prompt
 
 def call_deepseek_api(prompt: str) -> str:
+    if USE_MOCK:
+        return """一、风险审核明细
+1. 风险等级：【中】- 【风险来源：常识】- 涉及条款：租金支付
+   风险描述：合同中未明确租金支付的具体日期和逾期责任。
+   修改建议：建议明确约定每月几日前支付租金，并约定逾期违约金比例。
+
+2. 风险等级：【高】- 【风险来源：联东业务经验】- 涉及条款：物业费标准
+   风险描述：合同中物业费标准与联东园区常规标准不符。
+   修改建议：建议调整为联东园区标准物业费 XX 元/平米/月。
+
+二、总体审核意见
+该合同整体框架合理，但存在部分风险条款需要修改。建议重点修改租金支付条款和物业费标准后再签署。
+"""
+    
     if not DEEPSEEK_API_KEY:
-        print("[API错误] DeepSeek API Key 未配置")
+        print("[API 错误] DeepSeek API Key 未配置")
         raise HTTPException(status_code=500, detail="DeepSeek API Key 未配置")
 
     headers = {
@@ -59,25 +76,44 @@ def call_deepseek_api(prompt: str) -> str:
         "stream": False
     }
 
-    print(f"[API] 正在调用 DeepSeek API，提示词长度: {len(prompt)}，超时: 60秒")
+    print(f"[API] 正在调用 DeepSeek API，提示词长度：{len(prompt)}，超时：60秒")
     start = time.time()
     try:
         response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=60)
         elapsed = time.time() - start
-        print(f"[API] 响应状态码: {response.status_code}，耗时: {elapsed:.2f} 秒")
+        print(f"[API] 响应状态码：{response.status_code}，耗时：{elapsed:.2f} 秒")
         response.raise_for_status()
         result = response.json()
         content = result["choices"][0]["message"]["content"]
-        print(f"[API] 成功获取审核结果，长度: {len(content)} 字符")
+        print(f"[API] 成功获取审核结果，长度：{len(content)} 字符")
         return content
     except requests.exceptions.RequestException as e:
-        print(f"[API] 请求异常: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"调用DeepSeek API失败：{str(e)}")
+        print(f"[API] 请求异常：{str(e)}")
+        raise HTTPException(status_code=500, detail=f"调用 DeepSeek API 失败：{str(e)}")
     except (KeyError, IndexError) as e:
-        print(f"[API] 响应解析异常: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"解析DeepSeek API响应失败：{str(e)}")
+        print(f"[API] 响应解析异常：{str(e)}")
+        raise HTTPException(status_code=500, detail=f"解析 DeepSeek API 响应失败：{str(e)}")
 
 def call_deepseek_api_stream(prompt: str):
+    if USE_MOCK:
+        print("[API] 使用 Mock 模式（测试）")
+        mock_response = """一、风险审核明细
+1. 风险等级：【中】- 【风险来源：常识】- 涉及条款：租金支付
+   风险描述：合同中未明确租金支付的具体日期和逾期责任。
+   修改建议：建议明确约定每月几日前支付租金，并约定逾期违约金比例。
+
+2. 风险等级：【高】- 【风险来源：联东业务经验】- 涉及条款：物业费标准
+   风险描述：合同中物业费标准与联东园区常规标准不符。
+   修改建议：建议调整为联东园区标准物业费 XX 元/平米/月。
+
+二、总体审核意见
+该合同整体框架合理，但存在部分风险条款需要修改。建议重点修改租金支付条款和物业费标准后再签署。
+"""
+        for char in mock_response:
+            yield char
+            time.sleep(0.05)
+        return
+    
     if not DEEPSEEK_API_KEY:
         print("[API 错误] DeepSeek API Key 未配置")
         raise HTTPException(status_code=500, detail="DeepSeek API Key 未配置")
@@ -128,31 +164,96 @@ def call_deepseek_api_stream(prompt: str):
 
 def audit_contract(file_content: bytes, filename: str) -> str:
     from document_parser import extract_contract_text
-    print(f"[审核流程] 开始处理文件: {filename}")
+    print(f"[审核流程] 开始处理文件：{filename}")
     # 1. 提取文本
     contract_text = extract_contract_text(file_content, filename)
     if not contract_text or len(contract_text.strip()) < 20:
-        print(f"[审核流程] 文本内容过少，长度: {len(contract_text) if contract_text else 0}")
+        print(f"[审核流程] 文本内容过少，长度：{len(contract_text) if contract_text else 0}")
         raise HTTPException(status_code=400, detail="文件内容过少或无法解析，请检查文件是否完整。")
-    print(f"[审核流程] 文本提取成功，长度: {len(contract_text)} 字符")
+    print(f"[审核流程] 文本提取成功，长度：{len(contract_text)} 字符")
     # 2. 构建提示词
     prompt = build_audit_prompt(contract_text)
     # 3. 调用API
     result = call_deepseek_api(prompt)
-    print(f"[审核流程] 审核完成，结果长度: {len(result)} 字符")
+    print(f"[审核流程] 审核完成，结果长度：{len(result)} 字符")
     return result
 
-def audit_contract_stream(file_content: bytes, filename: str):
+def audit_contract_with_rules(file_content: bytes, filename: str) -> dict:
     from document_parser import extract_contract_text
-    print(f"[审核流程] 开始处理文件(流式): {filename}")
+    from rules import run_rule_audit
+    
+    print(f"[审核流程] 开始处理文件：{filename}")
+    
     # 1. 提取文本
     contract_text = extract_contract_text(file_content, filename)
     if not contract_text or len(contract_text.strip()) < 20:
-        print(f"[审核流程] 文本内容过少，长度: {len(contract_text) if contract_text else 0}")
+        print(f"[审核流程] 文本内容过少，长度：{len(contract_text) if contract_text else 0}")
         raise HTTPException(status_code=400, detail="文件内容过少或无法解析，请检查文件是否完整。")
-    print(f"[审核流程] 文本提取成功，长度: {len(contract_text)} 字符")
-    # 2. 构建提示词
+    print(f"[审核流程] 文本提取成功，长度：{len(contract_text)} 字符")
+    
+    # 2. 规则审核
+    print(f"[审核流程] 开始规则审核...")
+    rule_results = run_rule_audit(contract_text)
+    print(f"[审核流程] 规则审核完成，发现 {len(rule_results)} 个问题")
+    
+    # 3. LLM 审核
+    print(f"[审核流程] 开始 LLM 审核...")
     prompt = build_audit_prompt(contract_text)
-    # 3. 调用流式API
+    llm_result = call_deepseek_api(prompt)
+    print(f"[审核流程] LLM 审核完成，结果长度：{len(llm_result)} 字符")
+    
+    return {
+        "rule_audit": rule_results,
+        "llm_audit": llm_result
+    }
+
+def audit_contract_stream_with_rules(file_content: bytes, filename: str):
+    from document_parser import extract_contract_text
+    from rules import run_rule_audit
+    
+    print(f"[审核流程] 开始处理文件(流式)：{filename}")
+    
+    # 1. 提取文本
+    contract_text = extract_contract_text(file_content, filename)
+    if not contract_text or len(contract_text.strip()) < 20:
+        print(f"[审核流程] 文本内容过少，长度：{len(contract_text) if contract_text else 0}")
+        raise HTTPException(status_code=400, detail="文件内容过少或无法解析，请检查文件是否完整。")
+    print(f"[审核流程] 文本提取成功，长度：{len(contract_text)} 字符")
+    
+    # 2. 规则审核
+    print(f"[审核流程] 开始规则审核...")
+    rule_results = run_rule_audit(contract_text)
+    print(f"[审核流程] 规则审核完成，发现 {len(rule_results)} 个问题")
+    
+    # 生成规则审核结果的 HTML
+    rule_html = "<h3>📋 规则审核结果</h3>"
+    if rule_results:
+        rule_html += "<div style='margin-bottom: 20px; padding: 15px; background: #fff3cd; border-radius: 8px;'>"
+        rule_html += f"<p><strong>发现 {len(rule_results)} 个潜在问题：</strong></p>"
+        rule_html += "<ul style='margin: 0; padding-left: 20px;'>"
+        for rule in rule_results:
+            level_color = "red" if rule["level"] == "高" else "orange" if rule["level"] == "中" else "blue"
+            rule_html += f"<li style='margin: 8px 0;'>"
+            rule_html += f"<span style='color: {level_color}; font-weight: bold;'>【{rule['level']}】</span> "
+            rule_html += f"<strong>{rule['name']}</strong><br>"
+            rule_html += f"<span style='color: #666; font-size: 0.9em;'>{rule['description']}</span><br>"
+            rule_html += f"<span style='color: #27ae60; font-size: 0.9em;'>建议：{rule['suggestion']}</span>"
+            rule_html += "</li>"
+        rule_html += "</ul></div>"
+    else:
+        rule_html += "<div style='margin-bottom: 20px; padding: 15px; background: #d4edda; border-radius: 8px;'>"
+        rule_html += "<p><strong>✅ 规则审核通过，未发现明显问题</strong></p></div>"
+    
+    # 输出规则审核结果
+    yield rule_html
+    yield "<hr style='margin: 20px 0; border: none; border-top: 1px solid #ddd;'>"
+    
+    # 3. LLM 审核（流式输出）
+    print(f"[审核流程] 开始 LLM 审核...")
+    prompt = build_audit_prompt(contract_text)
+    
+    yield "<h3>🤖 AI 智能审核结果</h3>"
+    
     for chunk in call_deepseek_api_stream(prompt):
-        yield chunk
+        chunk_html = chunk.replace("\n", "<br>")
+        yield chunk_html

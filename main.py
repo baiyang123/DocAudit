@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
-from audit_engine import audit_contract, audit_contract_stream
+from audit_engine import audit_contract, audit_contract_stream_with_rules
 
 app = FastAPI()
 
@@ -60,10 +60,8 @@ async def upload_file(file: UploadFile = File(...)):
 
 async def generate_stream(file_content: bytes, filename: str):
     try:
-        for chunk in audit_contract_stream(file_content, filename):
-            # 将换行符转为<br>以便在 HTML 中显示
-            chunk_html = chunk.replace("\n", "<br>")
-            yield chunk_html
+        for chunk in audit_contract_stream_with_rules(file_content, filename):
+            yield chunk
             # 确保立即发送数据
             await asyncio.sleep(0)
     except HTTPException as e:
