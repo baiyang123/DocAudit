@@ -77,6 +77,55 @@ def call_deepseek_api(prompt: str) -> str:
         print(f"[API] 响应解析异常: {str(e)}")
         raise HTTPException(status_code=500, detail=f"解析DeepSeek API响应失败：{str(e)}")
 
+def call_deepseek_api_stream(prompt: str):
+    if not DEEPSEEK_API_KEY:
+        print("[API 错误] DeepSeek API Key 未配置")
+        raise HTTPException(status_code=500, detail="DeepSeek API Key 未配置")
+
+    headers = {
+        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+        "Content-Type": "application/json"
+    }
+
+    payload = {
+        "model": "deepseek-chat",
+        "messages": [
+            {"role": "system", "content": "你是一个专业的法务审核助手，擅长合同风险分析和给出修改建议。"},
+            {"role": "user", "content": prompt}
+        ],
+        "temperature": 0.3,
+        "stream": True
+    }
+
+    print(f"[API] 正在调用 DeepSeek API (流式)，提示词长度：{len(prompt)}")
+    start = time.time()
+    try:
+        response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=120, stream=True)
+        response.raise_for_status()
+        print(f"[API] 流式响应连接成功")
+        
+        for line in response.iter_lines():
+            if line:
+                line_str = line.decode('utf-8').strip()
+                if line_str.startswith('data: '):
+                    data = line_str[5:]
+                    if data == '[DONE]':
+                        print(f"[API] 流式响应结束，耗时：{time.time()-start:.2f} 秒")
+                        break
+                    try:
+                        import json
+                        result = json.loads(data)
+                        if 'choices' in result and len(result['choices']) > 0:
+                            delta = result['choices'][0].get('delta', {})
+                            content = delta.get('content', '')
+                            if content:
+                                yield content
+                    except json.JSONDecodeError:
+                        continue
+    except requests.exceptions.RequestException as e:
+        print(f"[API] 流式请求异常：{str(e)}")
+        raise HTTPException(status_code=500, detail=f"调用 DeepSeek API 失败：{str(e)}")
+
 def audit_contract(file_content: bytes, filename: str) -> str:
     from document_parser import extract_contract_text
     print(f"[审核流程] 开始处理文件: {filename}")
@@ -92,3 +141,18 @@ def audit_contract(file_content: bytes, filename: str) -> str:
     result = call_deepseek_api(prompt)
     print(f"[审核流程] 审核完成，结果长度: {len(result)} 字符")
     return result
+
+def audit_contract_stream(file_content: bytes, filename: str):
+    from document_parser import extract_contract_text
+    print(f"[审核流程] 开始处理文件(流式): {filename}")
+    # 1. 提取文本
+    contract_text = extract_contract_text(file_content, filename)
+    if not contract_text or len(contract_text.strip()) < 20:
+        print(f"[审核流程] 文本内容过少，长度: {len(contract_text) if contract_text else 0}")
+        raise HTTPException(status_code=400, detail="文件内容过少或无法解析，请检查文件是否完整。")
+    print(f"[审核流程] 文本提取成功，长度: {len(contract_text)} 字符")
+    # 2. 构建提示词
+    prompt = build_audit_prompt(contract_text)
+    # 3. 调用流式API
+    for chunk in call_deepseek_api_stream(prompt):
+        yield chunk

@@ -178,7 +178,7 @@
             formData.append('file', file);
 
             try {
-                const response = await fetch('/upload', {
+                const response = await fetch('/upload/stream', {
                     method: 'POST',
                     body: formData
                 });
@@ -188,9 +188,19 @@
                     throw new Error(errorData.detail || '请求失败');
                 }
 
-                const result = await response.text();
-                resultContent.innerHTML = result;
                 resultCard.style.display = 'block';
+                resultContent.innerHTML = '';
+                
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder('utf-8');
+                
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    const chunk = decoder.decode(value, { stream: true });
+                    resultContent.innerHTML += chunk;
+                    resultContent.scrollTop = resultContent.scrollHeight;
+                }
             } catch (error) {
                 console.error('Upload error:', error);
                 showError(error.message || '网络错误，请检查服务是否启动。');
