@@ -36,10 +36,24 @@
             border-radius: 20px;
             margin: 0 0.5rem;
             color: #666;
+            cursor: pointer;
+            transition: all 0.2s;
+            user-select: none;
+        }
+        .step:hover:not(.active) {
+            background: #d0d0d0;
         }
         .step.active {
             background: #3498db;
             color: white;
+            cursor: default;
+        }
+        .step.completed {
+            background: #27ae60;
+            color: white;
+        }
+        .main-content {
+            /* 不限制高度，避免外层滚动条 */
         }
         .card {
             background: white;
@@ -48,57 +62,109 @@
             padding: 2rem;
             margin-bottom: 2rem;
         }
-        .template-selector {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-            gap: 1rem;
-            margin-top: 1rem;
+
+        /* 模板选择区域 */
+        .template-select-area {
+            display: flex;
+            gap: 1.5rem;
+            align-items: flex-start;
         }
-        .template-category {
+        .template-sidebar {
+            width: 200px;
+            flex-shrink: 0;
+        }
+        .template-sidebar label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-weight: 500;
+            color: #555;
+        }
+        .template-sidebar select {
+            width: 100%;
+            padding: 10px;
             border: 1px solid #ddd;
             border-radius: 8px;
-            padding: 1rem;
+            font-size: 1rem;
+            background: white;
+            cursor: pointer;
         }
-        .template-category h4 {
-            margin: 0 0 0.5rem 0;
+        .template-sidebar select:hover {
+            border-color: #3498db;
+        }
+        .template-list {
+            flex: 1;
+            border: 1px solid #e9ecef;
+            border-radius: 12px;
+            padding: 1rem;
+            background: #fafbfc;
+            max-height: calc(100vh - 350px);
+            overflow-y: auto;
+        }
+        .template-list h4 {
+            margin: 1.5rem 0 1rem 0;
             color: #1e466e;
+            padding-bottom: 0.5rem;
+            border-bottom: 2px solid #3498db;
+            font-size: 1rem;
+        }
+        .template-list h4:first-child {
+            margin-top: 0;
+        }
+        .template-list::-webkit-scrollbar {
+            width: 6px;
+        }
+        .template-list::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 3px;
+        }
+        .template-list::-webkit-scrollbar-thumb {
+            background: #ccc;
+            border-radius: 3px;
+        }
+        .template-list::-webkit-scrollbar-thumb:hover {
+            background: #999;
         }
         .template-item {
             display: flex;
             align-items: center;
-            padding: 0.5rem;
+            justify-content: space-between;
+            padding: 0.75rem 1rem;
             margin: 0.25rem 0;
-            border-radius: 4px;
+            border-radius: 8px;
+            background: white;
+            border: 1px solid #e9ecef;
             cursor: pointer;
-            transition: background 0.2s;
+            transition: all 0.2s;
         }
         .template-item:hover {
-            background: #f0f0f0;
+            border-color: #3498db;
+            box-shadow: 0 2px 8px rgba(52, 152, 219, 0.15);
+            transform: translateX(2px);
         }
         .template-item.selected {
             background: #e3f2fd;
-            border: 1px solid #3498db;
+            border-color: #3498db;
         }
         .template-name {
+            font-size: 0.95rem;
             flex: 1;
-            font-size: 0.9rem;
+            padding-right: 1rem;
         }
-        .template-actions button {
-            padding: 0.25rem 0.5rem;
-            margin-left: 0.25rem;
-            font-size: 0.8rem;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-        }
-        .btn-download {
-            background: #95a5a6;
-            color: white;
-        }
-        .btn-select {
+        .btn-select-template {
             background: #3498db;
             color: white;
+            border: none;
+            padding: 0.4rem 1rem;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.85rem;
+            white-space: nowrap;
         }
+        .btn-select-template:hover {
+            background: #2980b9;
+        }
+
+        /* 上传区域 */
         .upload-area {
             border: 2px dashed #bdc3c7;
             border-radius: 12px;
@@ -122,11 +188,16 @@
             cursor: pointer;
             margin-top: 1rem;
         }
+        .upload-btn:hover {
+            background: #2980b9;
+        }
+
+        /* 结果区域 */
         .result-container {
             display: grid;
-            grid-template-columns: 350px 1fr;
+            grid-template-columns: 300px 1fr;
             gap: 1.5rem;
-            height: 600px;
+            height: 450px;
         }
         .issues-panel {
             background: #f8f9fa;
@@ -166,11 +237,15 @@
         }
         .issue-message {
             margin: 0.25rem 0;
+            font-size: 0.9rem;
         }
+
+        /* 文档预览 */
         .document-preview table {
             border-collapse: collapse;
             width: 100%;
             margin: 1rem 0;
+            font-size: 0.9rem;
         }
         .document-preview table,
         .document-preview th,
@@ -185,14 +260,25 @@
         .document-preview th {
             background: #f5f5f5;
         }
+        .document-preview p {
+            margin: 0.5rem 0;
+            line-height: 1.6;
+        }
+        .document-preview h3 {
+            margin: 1rem 0 0.5rem 0;
+            color: #1e466e;
+        }
         .blank-item {
             background: #fff3cd !important;
             border: 2px solid #ffc107 !important;
+            cursor: pointer;
         }
         .highlighted {
             background: #ffeb3b !important;
             transition: background 0.3s;
         }
+
+        /* 按钮和提示 */
         .btn-primary {
             background: #27ae60;
             color: white;
@@ -202,6 +288,34 @@
             font-size: 1rem;
             cursor: pointer;
         }
+        .btn-primary:hover {
+            background: #229954;
+        }
+        .btn-secondary {
+            background: #95a5a6;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            border-radius: 40px;
+            font-size: 1rem;
+            cursor: pointer;
+        }
+        .btn-secondary:hover {
+            background: #7f8c8d;
+        }
+        .btn-download-template {
+            background: #e67e22;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            font-weight: 500;
+        }
+        .btn-download-template:hover {
+            background: #d35400;
+        }
         .file-readonly-notice {
             background: #fff3cd;
             border: 1px solid #ffc107;
@@ -209,7 +323,8 @@
             padding: 1rem;
             margin: 1rem 0;
         }
-        .hidden { display: none; }
+        .hidden { display: none !important; }
+
         .spinner {
             border: 4px solid #f3f3f3;
             border-top: 4px solid #3498db;
@@ -223,6 +338,8 @@
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
         }
+
+        /* 编辑弹窗 */
         .modal {
             display: none;
             position: fixed;
@@ -262,6 +379,329 @@
             border-radius: 4px;
             cursor: pointer;
         }
+
+        /* 模板校验失败时的下载提示 */
+        .template-mismatch-action {
+            background: #f8d7da;
+            border: 1px solid #f5c6cb;
+            border-radius: 8px;
+            padding: 1rem;
+            margin: 1rem 0;
+            text-align: center;
+        }
+        .template-mismatch-action p {
+            margin: 0 0 1rem 0;
+        }
+
+        /* 审核进度显示 */
+        .audit-progress-container {
+            padding: 1rem 0;
+        }
+        .progress-step {
+            display: flex;
+            align-items: center;
+            padding: 0.75rem 1rem;
+            margin: 0.5rem 0;
+            border-radius: 8px;
+            background: #f8f9fa;
+            transition: all 0.3s;
+        }
+        .progress-step.active {
+            background: #e3f2fd;
+            border-left: 4px solid #3498db;
+        }
+        .progress-step.completed {
+            background: #e8f5e9;
+            border-left: 4px solid #27ae60;
+        }
+        .progress-step.error {
+            background: #ffebee;
+            border-left: 4px solid #e74c3c;
+        }
+        .progress-step-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-right: 1rem;
+            font-weight: bold;
+            flex-shrink: 0;
+        }
+        .progress-step.pending .progress-step-icon {
+            background: #e0e0e0;
+            color: #666;
+        }
+        .progress-step.active .progress-step-icon {
+            background: #3498db;
+            color: white;
+        }
+        .progress-step.completed .progress-step-icon {
+            background: #27ae60;
+            color: white;
+        }
+        .progress-step.error .progress-step-icon {
+            background: #e74c3c;
+            color: white;
+        }
+        .progress-step-content {
+            flex: 1;
+        }
+        .progress-step-title {
+            font-weight: 500;
+            margin-bottom: 0.25rem;
+        }
+        .progress-step-detail {
+            font-size: 0.85rem;
+            color: #666;
+        }
+        .chunk-progress {
+            display: flex;
+            gap: 0.5rem;
+            margin-top: 0.5rem;
+            flex-wrap: wrap;
+        }
+        .chunk-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #e0e0e0;
+            transition: all 0.3s;
+        }
+        .chunk-dot.active {
+            background: #3498db;
+            animation: pulse 1s infinite;
+        }
+        .chunk-dot.completed {
+            background: #27ae60;
+        }
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.2); }
+        }
+
+        /* Tab面板样式 */
+        .tab-container {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+        }
+        .tab-buttons {
+            display: flex;
+            gap: 0.5rem;
+            border-bottom: 2px solid #e9ecef;
+            padding-bottom: 0.5rem;
+            margin-bottom: 1rem;
+        }
+        .tab-button {
+            flex: 1;
+            padding: 0.75rem 1rem;
+            background: #f8f9fa;
+            border: none;
+            border-radius: 8px 8px 0 0;
+            cursor: pointer;
+            font-size: 0.95rem;
+            font-weight: 500;
+            color: #666;
+            transition: all 0.2s;
+        }
+        .tab-button:hover {
+            background: #e9ecef;
+        }
+        .tab-button.active {
+            background: #3498db;
+            color: white;
+        }
+        .tab-content {
+            flex: 1;
+            overflow-y: auto;
+            display: none;
+        }
+        .tab-content.active {
+            display: block;
+        }
+        .tab-content::-webkit-scrollbar {
+            width: 6px;
+        }
+        .tab-content::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 3px;
+        }
+        .tab-content::-webkit-scrollbar-thumb {
+            background: #ccc;
+            border-radius: 3px;
+        }
+        .tab-content::-webkit-scrollbar-thumb:hover {
+            background: #999;
+        }
+
+        /* 审核项样式 */
+        .audit-item {
+            padding: 1rem;
+            margin: 0.75rem 0;
+            border-radius: 8px;
+            background: white;
+            border: 1px solid #e9ecef;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .audit-item:hover {
+            border-color: #3498db;
+            box-shadow: 0 2px 8px rgba(52, 152, 219, 0.15);
+        }
+        .audit-item.blank {
+            border-left: 4px solid #ffc107;
+            background: #fffdf5;
+        }
+        .audit-item.risk {
+            border-left: 4px solid #e74c3c;
+            background: #fff5f5;
+        }
+        .audit-item-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 0.5rem;
+        }
+        .audit-item-title {
+            font-weight: 600;
+            color: #2c3e50;
+        }
+        .audit-item-badge {
+            padding: 0.25rem 0.75rem;
+            border-radius: 12px;
+            font-size: 0.8rem;
+            font-weight: 500;
+        }
+        .audit-item.blank .audit-item-badge {
+            background: #fff3cd;
+            color: #856404;
+        }
+        .audit-item.risk .audit-item-badge {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        .audit-item-description {
+            color: #555;
+            font-size: 0.9rem;
+            line-height: 1.5;
+        }
+        .audit-item-location {
+            color: #999;
+            font-size: 0.85rem;
+            margin-top: 0.5rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .jump-link {
+            color: #3498db;
+            cursor: pointer;
+            text-decoration: none;
+        }
+        .jump-link:hover {
+            text-decoration: underline;
+        }
+
+        /* 直接编辑样式 */
+        .editable-element {
+            position: relative;
+            transition: all 0.2s;
+        }
+        .editable-element:hover {
+            background: #fff9c4;
+            outline: 2px dashed #ffc107;
+            outline-offset: 2px;
+        }
+        .editable-element:focus {
+            background: #fff;
+            outline: 2px solid #3498db;
+            outline-offset: 2px;
+            min-height: 1.5em;
+        }
+        .editable-element.blank-item {
+            background: #fff3cd;
+            border: 2px solid #ffc107;
+            padding: 0.25rem 0.5rem;
+            border-radius: 4px;
+        }
+        .editable-element.blank-item:hover {
+            background: #ffe8a1;
+        }
+        .editable-element.editing {
+            background: #fff !important;
+            outline: 2px solid #27ae60;
+            box-shadow: 0 0 0 3px rgba(39, 174, 96, 0.1);
+        }
+
+        /* 文档预览区域 */
+        .document-wrapper {
+            position: relative;
+        }
+        .document-toolbar {
+            display: flex;
+            gap: 0.5rem;
+            padding: 0.75rem;
+            background: #f8f9fa;
+            border-radius: 8px 8px 0 0;
+            border: 1px solid #e9ecef;
+            border-bottom: none;
+            align-items: center;
+        }
+        .toolbar-title {
+            flex: 1;
+            font-weight: 500;
+            color: #2c3e50;
+        }
+        .btn-reaudit {
+            background: #9b59b6;
+            color: white;
+            border: none;
+            padding: 0.5rem 1rem;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.9rem;
+        }
+        .btn-reaudit:hover {
+            background: #8e44ad;
+        }
+        .document-content {
+            border: 1px solid #e9ecef;
+            border-radius: 0 0 8px 8px;
+            padding: 1.5rem;
+            background: white;
+            max-height: 500px;
+            overflow-y: auto;
+        }
+        .document-content::-webkit-scrollbar {
+            width: 8px;
+        }
+        .document-content::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+        .document-content::-webkit-scrollbar-thumb {
+            background: #ccc;
+            border-radius: 4px;
+        }
+        .document-content::-webkit-scrollbar-thumb:hover {
+            background: #999;
+        }
+
+        /* 总体意见样式 */
+        .summary-content {
+            line-height: 1.8;
+            color: #2c3e50;
+        }
+        .summary-section {
+            margin-bottom: 1.5rem;
+        }
+        .summary-section h4 {
+            color: #1e466e;
+            margin-bottom: 0.75rem;
+            padding-bottom: 0.5rem;
+            border-bottom: 2px solid #3498db;
+        }
     </style>
 </head>
 <body>
@@ -272,73 +712,136 @@
         </div>
 
         <div class="step-indicator">
-            <div class="step active" id="step1-indicator">1. 选择模板</div>
-            <div class="step" id="step2-indicator">2. 上传合同</div>
-            <div class="step" id="step3-indicator">3. 审核结果</div>
-            <div class="step" id="step4-indicator">4. 完成下载</div>
+            <div class="step active" id="step1-indicator" onclick="goToStep(1)">1. 选择模板</div>
+            <div class="step" id="step2-indicator" onclick="goToStep(2)">2. 上传与审核</div>
+            <div class="step" id="step3-indicator" onclick="goToStep(3)">3. 完成审核</div>
         </div>
 
         <!-- Step 1: 选择模板 -->
-        <div class="card" id="step1">
-            <h2>选择合同模板</h2>
-            <p>请选择对应的合同模板，系统将校验上传的合同是否使用了正确的模板</p>
-            <div id="templateList" class="template-selector">
-                <div style="grid-column: 1/-1; text-align: center; padding: 2rem;">
+        <div class="main-content" id="step1">
+            <div class="card">
+                <h2>选择合同模板</h2>
+                <p>请选择对应的合同模板，系统将校验上传的合同是否使用了正确的模板</p>
+
+                <div id="templateSelectArea" class="hidden">
+                    <div class="template-select-area">
+                        <div class="template-sidebar">
+                            <label>选择分类</label>
+                            <select id="categorySelect" onchange="filterTemplates()">
+                                <option value="">全部分类</option>
+                            </select>
+                        </div>
+                        <div class="template-list" id="templateList">
+                            <div style="text-align: center; padding: 2rem; color: #999;">
+                                请先选择分类
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="templateLoading" style="text-align: center; padding: 3rem;">
                     <div class="spinner"></div>
                     <p>加载模板列表中...</p>
                 </div>
             </div>
-            <div style="text-align: center; margin-top: 1.5rem;">
-                <button class="btn-primary" id="nextToStep2" disabled>下一步：上传合同</button>
-            </div>
         </div>
 
-        <!-- Step 2: 上传合同 -->
-        <div class="card hidden" id="step2">
-            <h2>上传合同</h2>
-            <p>已选择模板：<strong id="selectedTemplateName">-</strong></p>
-            <p style="color: #666; font-size: 0.9rem;">
-                支持 .docx（完整功能）、.pdf（仅审核）、图片（仅审核，需OCR识别）
-            </p>
-            <div class="upload-area" id="uploadArea">
-                <div style="font-size: 48px;">📂</div>
-                <div>点击或拖拽文件至此区域上传</div>
-                <div style="font-size: 0.85rem; color: #999; margin-top: 0.5rem;">
-                    支持 .docx, .pdf, .jpg, .png，文件大小不超过10MB
-                </div>
-                <button class="upload-btn" id="fileInputBtn">选择文件</button>
-                <input type="file" id="fileInput" accept=".docx,.pdf,.jpg,.jpeg,.png" style="display: none;">
-            </div>
-            <div id="uploadStatus" class="hidden" style="text-align: center; margin-top: 1rem;">
-                <div class="spinner"></div>
-                <p>正在审核合同，请稍候...</p>
-            </div>
-        </div>
+        <!-- Step 2: 上传与审核 -->
+        <div class="main-content hidden" id="step2">
+            <div class="card">
+                <h2 id="step2Title">上传合同</h2>
+                <p>已选择模板：<strong id="selectedTemplateName">-</strong></p>
 
-        <!-- Step 3: 审核结果 -->
-        <div class="card hidden" id="step3">
-            <h2>审核结���</h2>
-            <div id="readonlyNotice" class="file-readonly-notice hidden">
-                ⚠️ 当前文件类型仅支持查看审核结果，不支持在线修改。请下载后线下修改，或使用Word文档上传。
-            </div>
-            <div id="validationResult"></div>
-            <div class="result-container">
-                <div class="issues-panel">
-                    <h3 style="margin-top: 0;">问题列表</h3>
-                    <div id="issuesList">
-                        <p style="color: #999;">加载中...</p>
+                <!-- 上传区域 -->
+                <div id="uploadSection">
+                    <p style="color: #666; font-size: 0.9rem;">
+                        支持 .docx（完整功能）、.pdf（仅审核）、图片（仅审核，需OCR识别）
+                    </p>
+                    <div class="upload-area" id="uploadArea">
+                        <div style="font-size: 48px;">📂</div>
+                        <div>点击或拖拽文件至此区域上传</div>
+                        <div style="font-size: 0.85rem; color: #999; margin-top: 0.5rem;">
+                            支持 .docx, .pdf, .jpg, .png，文件大小不超过10MB
+                        </div>
+                        <button class="upload-btn" id="fileInputBtn">选择文件</button>
+                        <input type="file" id="fileInput" accept=".docx,.pdf,.jpg,.jpeg,.png" style="display: none;">
                     </div>
                 </div>
-                <div class="preview-panel">
-                    <h3 style="margin-top: 0;">文档预览</h3>
-                    <div id="documentPreview" class="document-preview">
-                        <p style="color: #999;">预览加载中...</p>
+
+                <!-- 审核进度 -->
+                <div id="auditProgress" class="hidden">
+                    <div class="audit-progress-container">
+                        <h3 style="margin-top: 0;">审核进度</h3>
+                        <div id="progressSteps"></div>
                     </div>
                 </div>
-            </div>
-            <div style="text-align: center; margin-top: 1.5rem;">
-                <button class="btn-primary hidden" id="downloadBtn">下载修改后的文档</button>
-                <button class="upload-btn" id="backToStep2" style="margin-left: 1rem;">重新上传</button>
+
+                <!-- 审核结果 -->
+                <div id="auditResultSection" class="hidden">
+                    <div id="readonlyNotice" class="file-readonly-notice hidden">
+                        ⚠️ 当前文件类型仅支持查看审核结果，不支持在线修改。请下载后线下修改，或使用Word文档上传。
+                    </div>
+                    <div id="validationResult"></div>
+                    <div id="templateMismatchAction" class="template-mismatch-action hidden">
+                        <p>❌ 上传的合同与选择的模板不匹配，请下载正确的模板后重新填写上传。</p>
+                        <button class="btn-download-template" id="downloadTemplateBtn">下载正确模板</button>
+                    </div>
+                    <div class="result-container">
+                        <!-- 左侧Tab面板 -->
+                        <div class="issues-panel tab-container">
+                            <div class="tab-buttons">
+                                <button class="tab-button active" onclick="switchTab('blanks')">
+                                    🔍 待填写项 <span id="blankCount">(0)</span>
+                                </button>
+                                <button class="tab-button" onclick="switchTab('risks')">
+                                    ⚠️ 风险提示 <span id="riskCount">(0)</span>
+                                </button>
+                                <button class="tab-button" onclick="switchTab('summary')">
+                                    📋 总体意见
+                                </button>
+                            </div>
+
+                            <!-- 空白项Tab -->
+                            <div id="tab-blanks" class="tab-content active">
+                                <div id="blanksList">
+                                    <p style="color: #999; text-align: center; padding: 2rem;">加载中...</p>
+                                </div>
+                            </div>
+
+                            <!-- 风险项Tab -->
+                            <div id="tab-risks" class="tab-content">
+                                <div id="risksList">
+                                    <p style="color: #999; text-align: center; padding: 2rem;">加载中...</p>
+                                </div>
+                            </div>
+
+                            <!-- 总体意见Tab -->
+                            <div id="tab-summary" class="tab-content">
+                                <div id="summaryContent">
+                                    <p style="color: #999; text-align: center; padding: 2rem;">加载中...</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 右侧文档预览 -->
+                        <div class="preview-panel">
+                            <div class="document-wrapper">
+                                <div class="document-toolbar">
+                                    <span class="toolbar-title">📄 合同文档（点击内容可直接编辑）</span>
+                                    <button class="btn-reaudit" id="reauditBtn" onclick="reauditDocument()">🔄 再次审核</button>
+                                </div>
+                                <div class="document-content" id="documentPreview">
+                                    <p style="color: #999;">加载中...</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div style="text-align: center; margin-top: 1.5rem;">
+                        <button class="btn-primary hidden" id="downloadBtn">下载修改后的文档</button>
+                        <button class="btn-secondary" id="backToStep1" style="margin-left: 1rem;">重新选择</button>
+                        <button class="btn-secondary" id="reuploadBtn" style="margin-left: 0.5rem;">重新上传</button>
+                    </div>
+                </div>
             </div>
         </div>
 
@@ -363,7 +866,9 @@
             uploadedFile: null,
             auditResult: null,
             sessionId: null,
-            modifications: []
+            modifications: [],
+            allTemplates: [],
+            currentStep: 1
         };
 
         // 加载模板列表
@@ -371,71 +876,121 @@
             try {
                 const response = await fetch('/api/templates');
                 const data = await response.json();
+                state.allTemplates = data.categories || [];
 
-                const container = document.getElementById('templateList');
-                if (data.categories && data.categories.length > 0) {
-                    container.innerHTML = data.categories.map(cat => `
-                        <div class="template-category">
-                            <h4>${cat.name}</h4>
-                            ${cat.templates.map(tmpl => `
-                                <div class="template-item" data-id="${tmpl.id}" data-name="${tmpl.name}">
-                                    <span class="template-name">${tmpl.name}</span>
-                                    <div class="template-actions">
-                                        <button class="btn-download" onclick="downloadTemplate('${tmpl.id}')">下载</button>
-                                        <button class="btn-select" onclick="selectTemplate('${tmpl.id}', '${tmpl.name}', this)">选择</button>
-                                    </div>
-                                </div>
-                            `).join('')}
-                        </div>
-                    `).join('');
-                } else {
-                    container.innerHTML = '<p style="grid-column: 1/-1; text-align: center;">暂无模板</p>';
-                }
+                // 填充分类下拉框
+                const categorySelect = document.getElementById('categorySelect');
+                categorySelect.innerHTML = '<option value="">全部分类</option>';
+                state.allTemplates.forEach(cat => {
+                    categorySelect.innerHTML += `<option value="${cat.name}">${cat.name}</option>`;
+                });
+
+                // 显示模板选择区域
+                document.getElementById('templateLoading').classList.add('hidden');
+                document.getElementById('templateSelectArea').classList.remove('hidden');
+
+                // 显示所有模板
+                filterTemplates();
+
             } catch (error) {
                 console.error('加载模板失败:', error);
-                document.getElementById('templateList').innerHTML = '<p style="color: red;">加载模板失败</p>';
+                document.getElementById('templateLoading').innerHTML = '<p style="color: red;">加载模板失败</p>';
             }
         }
 
-        // 下载模板
-        async function downloadTemplate(templateId) {
-            window.open(`/api/templates/${encodeURIComponent(templateId)}`, '_blank');
+        // 筛选模板
+        function filterTemplates() {
+            const selectedCategory = document.getElementById('categorySelect').value;
+            const container = document.getElementById('templateList');
+
+            const categories = selectedCategory
+                ? state.allTemplates.filter(cat => cat.name === selectedCategory)
+                : state.allTemplates;
+
+            if (categories.length === 0) {
+                container.innerHTML = '<div style="text-align: center; padding: 2rem; color: #999;">该分类下暂无模板</div>';
+                return;
+            }
+
+            container.innerHTML = categories.map(cat => `
+                <div class="template-category-item">
+                    <h4>${cat.name}</h4>
+                    ${cat.templates.map(tmpl => `
+                        <div class="template-item" data-id="${tmpl.id}" data-name="${tmpl.name}">
+                            <span class="template-name">${tmpl.name}</span>
+                            <button class="btn-select-template" onclick="event.stopPropagation(); selectTemplate('${tmpl.id}', '${tmpl.name.replace(/'/g, "\\'")}')">选择</button>
+                        </div>
+                    `).join('')}
+                </div>
+            `).join('');
+
+            // 为整个模板项添加点击事件
+            container.querySelectorAll('.template-item').forEach(item => {
+                item.addEventListener('click', () => {
+                    const id = item.getAttribute('data-id');
+                    const name = item.getAttribute('data-name');
+                    selectTemplate(id, name);
+                });
+            });
         }
 
         // 选择模板
-        function selectTemplate(id, name, element) {
-            // 清除之前的选择
-            document.querySelectorAll('.template-item').forEach(el => el.classList.remove('selected'));
-            element.classList.add('selected');
-
+        function selectTemplate(id, name) {
             state.selectedTemplate = { id, name };
             document.getElementById('selectedTemplateName').textContent = name;
-            document.getElementById('nextToStep2').disabled = false;
+
+            // 清除之前的选择状态
+            document.querySelectorAll('.template-item').forEach(el => el.classList.remove('selected'));
+            // 标记当前选择
+            const selectedItem = document.querySelector(`.template-item[data-id="${id}"]`);
+            if (selectedItem) {
+                selectedItem.classList.add('selected');
+            }
+
+            // 自动跳转到下一步
+            goToStep(2);
+        }
+
+        // 跳转到指定步骤
+        function goToStep(stepNum) {
+            // 不允许跳转到未完成的步骤
+            if (stepNum > 1 && !state.selectedTemplate) {
+                alert('请先选择模板');
+                return;
+            }
+            if (stepNum > 2 && !state.uploadedFile) {
+                alert('请先上传合同');
+                return;
+            }
+            if (stepNum > 3 && (!state.auditResult || state.auditResult.template_validation?.valid === false)) {
+                alert('请先完成审核');
+                return;
+            }
+
+            showStep(stepNum);
         }
 
         // 显示步骤
         function showStep(stepNum) {
-            for (let i = 1; i <= 4; i++) {
-                document.getElementById(`step${i}`).classList.toggle('hidden', i !== stepNum);
-                document.getElementById(`step${i}-indicator`).classList.toggle('active', i === stepNum);
+            state.currentStep = stepNum;
+
+            for (let i = 1; i <= 3; i++) {
+                const stepEl = document.getElementById(`step${i}`);
+                const indicatorEl = document.getElementById(`step${i}-indicator`);
+
+                if (stepEl) {
+                    stepEl.classList.toggle('hidden', i !== stepNum);
+                }
+                if (indicatorEl) {
+                    indicatorEl.classList.toggle('active', i === stepNum);
+                    indicatorEl.classList.toggle('completed', i < stepNum);
+                }
             }
         }
 
-        // 上传文件
+        // 上传文件并流式审核
         async function uploadFile(file) {
             if (!file) return;
-
-            if (!state.selectedTemplate) {
-                alert('请先选择模板');
-                return;
-            }
-
-            const validTypes = [
-                'application/pdf',
-                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                'image/jpeg',
-                'image/png'
-            ];
 
             const allowedExtensions = ['.docx', '.pdf', '.jpg', '.jpeg', '.png'];
             const fileName = file.name.toLowerCase();
@@ -451,46 +1006,210 @@
                 return;
             }
 
-            document.getElementById('uploadStatus').classList.remove('hidden');
+            // 保存文件
+            state.uploadedFile = file;
 
+            // 隐藏上传区域，显示进度区域
+            document.getElementById('uploadSection').classList.add('hidden');
+            document.getElementById('auditProgress').classList.remove('hidden');
+            document.getElementById('step2Title').textContent = '审核中...';
+
+            // 初始化进度显示
+            initProgressSteps();
+
+            // 使用流式API
             const formData = new FormData();
             formData.append('file', file);
-            formData.append('template_path', state.selectedTemplate.id);
+            if (state.selectedTemplate) {
+                formData.append('template_path', state.selectedTemplate.id);
+            }
 
             try {
-                const response = await fetch('/api/audit', {
+                const response = await fetch('/api/audit/stream', {
                     method: 'POST',
                     body: formData
                 });
 
-                const result = await response.json();
-
                 if (!response.ok) {
-                    throw new Error(result.detail || '审核失败');
+                    throw new Error('审核请求失败');
                 }
 
-                state.uploadedFile = file;
-                state.auditResult = result;
-                state.sessionId = result.session_id;
+                // 读取流式响应
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
 
-                displayAuditResult(result);
-                showStep(3);
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+
+                    // 处理SSE格式的数据
+                    const lines = buffer.split('\n\n');
+                    buffer = lines.pop(); // 保留未完成的数据
+
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            const data = JSON.parse(line.substring(6));
+                            handleProgressUpdate(data);
+                        }
+                    }
+                }
 
             } catch (error) {
                 console.error('Upload error:', error);
                 alert(error.message || '审核失败，请重试');
-            } finally {
-                document.getElementById('uploadStatus').classList.add('hidden');
+                // 重置界面
+                document.getElementById('uploadSection').classList.remove('hidden');
+                document.getElementById('auditProgress').classList.add('hidden');
+                document.getElementById('step2Title').textContent = '上传合同';
             }
         }
 
+        // 进度步骤定义
+        const progressSteps = [
+            { id: 'template_validation', title: '模板校验', icon: '📋' },
+            { id: 'blank_detection', title: '空白检测', icon: '🔍' },
+            { id: 'extract_text', title: '文本提取', icon: '📄' },
+            { id: 'rule_audit', title: '规则审核', icon: '⚖️' },
+            { id: 'split_text', title: '智能切分', icon: '✂️' },
+            { id: 'audit_chunk', title: 'AI审核', icon: '🤖' },
+            { id: 'summary', title: '生成报告', icon: '📊' }
+        ];
+
+        // 初始化进度显示
+        function initProgressSteps() {
+            const container = document.getElementById('progressSteps');
+            container.innerHTML = progressSteps.map((step, index) => `
+                <div class="progress-step pending" id="progress-${step.id}">
+                    <div class="progress-step-icon">${step.icon}</div>
+                    <div class="progress-step-content">
+                        <div class="progress-step-title">${step.title}</div>
+                        <div class="progress-step-detail" id="detail-${step.id}">等待中...</div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // 更新进度状态
+        function updateProgressStatus(stepId, status, message = '') {
+            const stepEl = document.getElementById(`progress-${stepId}`);
+            const detailEl = document.getElementById(`detail-${stepId}`);
+            if (stepEl) {
+                stepEl.classList.remove('pending', 'active', 'completed', 'error');
+                stepEl.classList.add(status);
+            }
+            if (detailEl && message) {
+                detailEl.textContent = message;
+            }
+        }
+
+        // 处理进度更新
+        function handleProgressUpdate(data) {
+            console.log('Progress update:', data);
+
+            switch (data.type) {
+                case 'start':
+                    updateProgressStatus('template_validation', 'active', data.message);
+                    break;
+
+                case 'progress':
+                    const stepId = data.step || 'template_validation';
+                    updateProgressStatus(stepId, 'active', data.message);
+                    break;
+
+                case 'template_validation':
+                    if (data.valid) {
+                        updateProgressStatus('template_validation', 'completed', '校验通过');
+                        updateProgressStatus('blank_detection', 'active', '正在检测空白项...');
+                    } else {
+                        updateProgressStatus('template_validation', 'error', data.message);
+                        // 显示模板不匹配提示
+                        showTemplateMismatch(data.message);
+                        return;
+                    }
+                    break;
+
+                case 'blank_detection':
+                    updateProgressStatus('blank_detection', 'completed', `发现 ${data.count} 个空白项`);
+                    updateProgressStatus('extract_text', 'active', '正在提取文本...');
+                    state.blanks = data.blanks || [];
+                    break;
+
+                case 'rule_audit':
+                    updateProgressStatus('extract_text', 'completed', '文本提取完成');
+                    updateProgressStatus('rule_audit', 'completed', `发现 ${data.count} 个规则问题`);
+                    updateProgressStatus('split_text', 'active', '正在智能切分...');
+                    break;
+
+                case 'split_complete':
+                    updateProgressStatus('split_text', 'completed', `已切分为 ${data.total_chunks} 个片段`);
+                    updateProgressStatus('audit_chunk', 'active', '正在AI审核...');
+                    state.totalChunks = data.total_chunks;
+                    break;
+
+                case 'audit_chunk':
+                    updateProgressStatus('audit_chunk', 'active', `正在审核第 ${data.chunk_index + 1}/${data.total_chunks} 个片段...`);
+                    break;
+
+                case 'chunk_complete':
+                    updateProgressStatus('audit_chunk', 'active', `第 ${data.chunk_index + 1}/${data.total_chunks} 片段完成`);
+                    if (data.chunk_index + 1 >= data.total_chunks) {
+                        updateProgressStatus('audit_chunk', 'completed', '所有片段审核完成');
+                        updateProgressStatus('summary', 'active', '正在生成汇总报告...');
+                    }
+                    break;
+
+                case 'complete':
+                    updateProgressStatus('summary', 'completed', '审核完成');
+                    state.sessionId = data.session_id;
+                    state.canEdit = data.can_edit;
+                    state.auditResultText = data.audit_result;
+
+                    // 延迟显示结果
+                    setTimeout(() => {
+                        showAuditResult(data);
+                    }, 500);
+                    break;
+
+                case 'error':
+                    alert('审核出错：' + data.message);
+                    // 重置界面
+                    document.getElementById('uploadSection').classList.remove('hidden');
+                    document.getElementById('auditProgress').classList.add('hidden');
+                    document.getElementById('step2Title').textContent = '上传合同';
+                    break;
+            }
+        }
+
+        // 显示模板不匹配
+        function showTemplateMismatch(message) {
+            document.getElementById('auditProgress').classList.add('hidden');
+            document.getElementById('auditResultSection').classList.remove('hidden');
+            document.getElementById('step2Title').textContent = '审核结果';
+
+            const validationResult = document.getElementById('validationResult');
+            validationResult.innerHTML = `<div style="background: #f8d7da; color: #721c24; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">❌ ${message}</div>`;
+
+            const mismatchAction = document.getElementById('templateMismatchAction');
+            mismatchAction.classList.remove('hidden');
+            document.getElementById('downloadTemplateBtn').onclick = () => {
+                window.open(`/api/templates/${encodeURIComponent(state.selectedTemplate.id)}`, '_blank');
+            };
+        }
+
         // 显示审核结果
-        function displayAuditResult(result) {
+        function showAuditResult(data) {
+            document.getElementById('auditProgress').classList.add('hidden');
+            document.getElementById('auditResultSection').classList.remove('hidden');
+            document.getElementById('step2Title').textContent = '审核结果';
+
             const readonlyNotice = document.getElementById('readonlyNotice');
             const downloadBtn = document.getElementById('downloadBtn');
 
             // 显示只读提示
-            if (!result.can_edit) {
+            if (!data.can_edit) {
                 readonlyNotice.classList.remove('hidden');
                 downloadBtn.classList.add('hidden');
             } else {
@@ -498,61 +1217,40 @@
                 downloadBtn.classList.remove('hidden');
             }
 
-            // 显示模板校验结果
+            // 显示模板校验结果（如果之前通过了）
             const validationResult = document.getElementById('validationResult');
-            if (result.template_validation) {
-                const tv = result.template_validation;
-                if (tv.valid) {
-                    validationResult.innerHTML = `<div style="background: #d4edda; color: #155724; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">✅ ${tv.message}</div>`;
-                } else {
-                    validationResult.innerHTML = `<div style="background: #f8d7da; color: #721c24; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">❌ ${tv.message}</div>`;
-                }
-            }
+            validationResult.innerHTML = `<div style="background: #d4edda; color: #155724; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">✅ 审核完成</div>`;
 
-            // 显示问题列表
-            const issuesList = document.getElementById('issuesList');
-            const allIssues = [];
 
-            // 添加空白项
-            if (result.blanks && result.blanks.length > 0) {
-                result.blanks.forEach((blank, idx) => {
-                    allIssues.push({
-                        type: 'blank',
-                        message: blank.description,
-                        location: blank.location,
-                        index: idx
-                    });
-                });
-            }
+            // 保存审核结果并渲染Tab内容
+            state.auditResultText = data.audit_result;
+            state.auditResultData = data;
 
-            // 显示问题数量
-            if (allIssues.length === 0) {
-                issuesList.innerHTML = '<p style="color: #27ae60;">✅ 未发现明显问题</p>';
-            } else {
-                issuesList.innerHTML = allIssues.map(issue => `
-                    <div class="issue-item ${issue.type}" data-issue-index="${issue.index}" onclick="highlightIssue(${issue.index})">
-                        <div class="issue-type">${issue.type === 'blank' ? '⚪ 空白项' : '⚠️ 风险项'}</div>
-                        <div class="issue-message">${issue.message}</div>
-                    </div>
-                `).join('');
-            }
+            // 渲染各个Tab
+            renderBlanksList();
+            renderRisksList();
+            renderSummary();
 
             // 加载文档预览
-            loadDocumentPreview(result);
-        }
-
-        // 加载文档预览
-        async function loadDocumentPreview(result) {
-            const preview = document.getElementById('documentPreview');
-
-            if (!result.can_edit) {
-                // 非docx文件，显示文本内容
-                preview.innerHTML = `<div style="white-space: pre-wrap; font-family: monospace;">${result.audit_result || '审核结果加载中...'}</div>`;
-                return;
+            if (data.can_edit) {
+                loadDocumentPreview();
+            } else {
+                document.getElementById('documentPreview').innerHTML = '<p style="color: #999; padding: 2rem;">当前文件类型不支持在线编辑</p>';
             }
 
+            // 更新步骤指示器
+            document.getElementById('step2-indicator').classList.add('completed');
+            document.getElementById('step2-indicator').classList.remove('active');
+            document.getElementById('step3-indicator').classList.add('active');
+        }
+
+        // 加载文档预览（启用直接编辑）
+        async function loadDocumentPreview() {
+            const previewContainer = document.getElementById('documentPreview');
+            if (!previewContainer) return;
+            previewContainer.innerHTML = '<p style="color: #999;">正在加载预览...</p>';
+
             try {
-                // 重新上传文件获取预览
                 const formData = new FormData();
                 formData.append('file', state.uploadedFile);
 
@@ -562,25 +1260,28 @@
                 });
 
                 const data = await response.json();
-                preview.innerHTML = data.html;
+                previewContainer.innerHTML = data.html;
+
+                // 启用直接编辑
+                enableDirectEdit(previewContainer);
 
                 // 标记空白项
-                if (result.blanks) {
-                    result.blanks.forEach((blank, idx) => {
+                if (state.blanks && state.blanks.length > 0) {
+                    state.blanks.forEach((blank, idx) => {
                         const loc = blank.location;
                         if (loc.type === 'paragraph') {
-                            const el = preview.querySelector(`[data-index="${loc.paragraph_index}"]`);
+                            const el = previewContainer.querySelector(`[data-index="${loc.paragraph_index}"]`);
                             if (el) {
-                                el.classList.add('blank-item');
+                                el.classList.add('blank-item', 'editable-element');
                                 el.setAttribute('data-blank-index', idx);
-                                el.onclick = () => openEditModal(blank, idx);
+                                el.setAttribute('data-blank-data', JSON.stringify(blank));
                             }
                         } else if (loc.type === 'table') {
-                            const el = preview.querySelector(`[data-row="${loc.row}"][data-col="${loc.col}"]`);
+                            const el = previewContainer.querySelector(`[data-row="${loc.row}"][data-col="${loc.col}"]`);
                             if (el) {
-                                el.classList.add('blank-item');
+                                el.classList.add('blank-item', 'editable-element');
                                 el.setAttribute('data-blank-index', idx);
-                                el.onclick = () => openEditModal(blank, idx);
+                                el.setAttribute('data-blank-data', JSON.stringify(blank));
                             }
                         }
                     });
@@ -588,7 +1289,250 @@
 
             } catch (error) {
                 console.error('预览加载失败:', error);
-                preview.innerHTML = '<p style="color: red;">预览加载失败</p>';
+                previewContainer.innerHTML = '<p style="color: red;">预览加载失败</p>';
+            }
+        }
+
+        // 启用直接编辑功能
+        function enableDirectEdit(container) {
+            const editableElements = container.querySelectorAll('[data-index], [data-row]');
+            editableElements.forEach(el => {
+                // 设置为可编辑
+                el.setAttribute('contenteditable', 'true');
+                el.classList.add('editable-element');
+
+                // 监听编辑事件
+                el.addEventListener('blur', async function() {
+                    const newText = this.innerText;
+                    const blankData = this.getAttribute('data-blank-data');
+
+                    if (blankData) {
+                        try {
+                            const blank = JSON.parse(blankData);
+                            await saveDirectEdit(blank.location, newText);
+                            this.classList.remove('editing');
+                        } catch (e) {
+                            console.error('保存编辑失败:', e);
+                        }
+                    }
+                });
+
+                el.addEventListener('focus', function() {
+                    this.classList.add('editing');
+                });
+            });
+        }
+
+        // 直接编辑保存
+        async function saveDirectEdit(location, newText) {
+            const modification = {
+                location: location,
+                new_text: newText
+            };
+
+            state.modifications.push(modification);
+
+            try {
+                const formData = new FormData();
+                formData.append('file', state.uploadedFile);
+                formData.append('modifications', JSON.stringify(state.modifications));
+                if (state.sessionId) {
+                    formData.append('session_id', state.sessionId);
+                }
+
+                const response = await fetch('/api/document/modify', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+
+                if (result.success) {
+                    state.sessionId = result.session_id;
+                    console.log('编辑已保存');
+
+                    // 移除已填写的空白项标记
+                    const blankIndex = state.blanks.findIndex(b =>
+                        b.location && b.location.type === location.type &&
+                        b.location.paragraph_index === location.paragraph_index
+                    );
+                    if (blankIndex !== -1) {
+                        state.blanks.splice(blankIndex, 1);
+                        renderBlanksList();
+                    }
+                }
+
+            } catch (error) {
+                console.error('保存编辑失败:', error);
+                alert('保存失败，请重试');
+            }
+        }
+
+        // 再次审核
+        async function reauditDocument() {
+            if (!state.uploadedFile) {
+                alert('没有可审核的文档');
+                return;
+            }
+
+            if (!confirm('确定要重新审核当前文档吗？这将基于已修改的内容重新进行分析。')) {
+                return;
+            }
+
+            // 隐藏结果区域，显示进度区域
+            document.getElementById('auditResultSection').classList.add('hidden');
+            document.getElementById('auditProgress').classList.remove('hidden');
+            document.getElementById('step2Title').textContent = '重新审核中...';
+
+            // 重置进度
+            initProgressSteps();
+
+            // 重新开始审核流程
+            await uploadFile(state.uploadedFile);
+        }
+
+        // Tab切换
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab-button').forEach(btn => btn.classList.remove('active'));
+            event.target.classList.add('active');
+
+            document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
+            document.getElementById(`tab-${tabName}`).classList.add('active');
+        }
+
+        // 渲染空白项列表
+        function renderBlanksList() {
+            const container = document.getElementById('blanksList');
+            const countEl = document.getElementById('blankCount');
+            if (!container) return;
+
+            const blanks = state.blanks || [];
+            countEl.textContent = `(${blanks.length})`;
+
+            if (blanks.length === 0) {
+                container.innerHTML = `
+                    <div style="text-align: center; padding: 2rem; color: #27ae60;">
+                        <div style="font-size: 48px;">✅</div>
+                        <p>所有项目已填写完整</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = blanks.map((blank, idx) => {
+                const locationText = blank.location ? getLocationText(blank.location) : '';
+                return `
+                    <div class="audit-item blank" data-blank-index="${idx}">
+                        <div class="audit-item-header">
+                            <span class="audit-item-title">${blank.description || '待填写项'}</span>
+                            <span class="audit-item-badge">待填写</span>
+                        </div>
+                        ${locationText ? `
+                            <div class="audit-item-location">
+                                <span>📍 ${locationText}</span>
+                                <a class="jump-link" onclick="jumpToBlank(${idx})">跳转定位</a>
+                            </div>
+                        ` : ''}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // 渲染风险项列表
+        function renderRisksList() {
+            const container = document.getElementById('risksList');
+            const countEl = document.getElementById('riskCount');
+            if (!container) return;
+
+            const risks = parseRisksFromAudit(state.auditResultText);
+            countEl.textContent = `(${risks.length})`;
+
+            if (risks.length === 0) {
+                container.innerHTML = `
+                    <div style="text-align: center; padding: 2rem; color: #27ae60;">
+                        <div style="font-size: 48px;">✅</div>
+                        <p>未发现明显风险</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = risks.map((risk, idx) => `
+                <div class="audit-item risk">
+                    <div class="audit-item-header">
+                        <span class="audit-item-title">${risk.title}</span>
+                        <span class="audit-item-badge">${risk.level}</span>
+                    </div>
+                    <p class="audit-item-description">${risk.description}</p>
+                    ${risk.suggestion ? `
+                        <div style="margin-top: 0.5rem; padding: 0.5rem; background: #e8f5e9; border-radius: 4px;">
+                            <strong style="color: #27ae60;">💡 建议：</strong>${risk.suggestion}
+                        </div>
+                    ` : ''}
+                </div>
+            `).join('');
+        }
+
+        // 渲染总体意见
+        function renderSummary() {
+            const container = document.getElementById('summaryContent');
+            if (!container) return;
+
+            const auditText = state.auditResultText || '';
+            container.innerHTML = `<div class="summary-content" style="white-space: pre-wrap; line-height: 1.8;">${auditText.replace(/\n/g, '<br>')}</div>`;
+        }
+
+        // 解析审核结果中的风险项
+        function parseRisksFromAudit(auditText) {
+            if (!auditText) return [];
+            const risks = [];
+            const lines = auditText.split('\n');
+
+            for (const line of lines) {
+                const levelMatch = line.match(/风险等级【(高|中|低)】/);
+                if (levelMatch) {
+                    risks.push({
+                        level: levelMatch[1],
+                        title: `${levelMatch[1]}风险`,
+                        description: line.substring(line.indexOf('】') + 1).trim() || '请查看详细描述',
+                        suggestion: '建议修改相关条款以降低风险'
+                    });
+                }
+            }
+
+            return risks.length > 0 ? risks : [{ level: '中', title: '风险提示', description: '请查看总体审核意见', suggestion: '' }];
+        }
+
+        // 获取位置文本
+        function getLocationText(location) {
+            if (!location) return '';
+            if (location.type === 'paragraph') return `第${location.paragraph_index + 1}段`;
+            if (location.type === 'table') return `表格第${location.row + 1}行第${location.col + 1}列`;
+            return '';
+        }
+
+        // 跳转到指定空白项
+        function jumpToBlank(index) {
+            const blank = state.blanks[index];
+            if (!blank || !blank.location) return;
+
+            const loc = blank.location;
+            let selector = '';
+
+            if (loc.type === 'paragraph') {
+                selector = `[data-index="${loc.paragraph_index}"]`;
+            } else if (loc.type === 'table') {
+                selector = `[data-row="${loc.row}"][data-col="${loc.col}"]`;
+            }
+
+            if (selector) {
+                const el = document.querySelector(selector);
+                if (el) {
+                    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    el.classList.add('editing');
+                    setTimeout(() => el.classList.remove('editing'), 2000);
+                    el.focus();
+                }
             }
         }
 
@@ -647,24 +1591,25 @@
 
                 if (result.success) {
                     state.sessionId = result.session_id;
-                    // 重新加载预览
-                    document.getElementById('documentPreview').innerHTML = result.html;
+                    const previewContainer = document.getElementById('documentPreviewContent');
+                    if (previewContainer) {
+                        previewContainer.innerHTML = result.html;
 
-                    // 重新标记空白项（排除已修改的）
-                    const preview = document.getElementById('documentPreview');
-                    if (state.auditResult.blanks) {
-                        state.auditResult.blanks.forEach((blank, idx) => {
-                            if (!state.modifications.some(m => m.location === blank.location)) {
-                                const loc = blank.location;
-                                if (loc.type === 'paragraph') {
-                                    const el = preview.querySelector(`[data-index="${loc.paragraph_index}"]`);
-                                    if (el) {
-                                        el.classList.add('blank-item');
-                                        el.onclick = () => openEditModal(blank, idx);
+                        // 重新标记空白项
+                        if (state.blanks) {
+                            state.blanks.forEach((blank, idx) => {
+                                if (!state.modifications.some(m => m.location === blank.location)) {
+                                    const loc = blank.location;
+                                    if (loc.type === 'paragraph') {
+                                        const el = previewContainer.querySelector(`[data-index="${loc.paragraph_index}"]`);
+                                        if (el) {
+                                            el.classList.add('blank-item');
+                                            el.onclick = () => openEditModal(blank, idx);
+                                        }
                                     }
                                 }
-                            }
-                        });
+                            });
+                        }
                     }
                 }
 
@@ -677,9 +1622,6 @@
         }
 
         // 事件绑定
-        document.getElementById('nextToStep2').onclick = () => showStep(2);
-        document.getElementById('backToStep2').onclick = () => showStep(2);
-
         document.getElementById('fileInputBtn').onclick = () => {
             document.getElementById('fileInput').click();
         };
@@ -723,6 +1665,27 @@
         };
 
         document.getElementById('saveEdit').onclick = saveEdit;
+
+        document.getElementById('backToStep1').onclick = () => {
+            // 重置状态
+            state.uploadedFile = null;
+            state.auditResult = null;
+            state.sessionId = null;
+            state.blanks = [];
+            goToStep(1);
+        };
+
+        document.getElementById('reuploadBtn').onclick = () => {
+            // 重置上传界面
+            document.getElementById('uploadSection').classList.remove('hidden');
+            document.getElementById('auditProgress').classList.add('hidden');
+            document.getElementById('auditResultSection').classList.add('hidden');
+            document.getElementById('step2Title').textContent = '上传合同';
+            // 重置状态
+            state.uploadedFile = null;
+            state.auditResult = null;
+            state.blanks = [];
+        };
 
         document.getElementById('downloadBtn').onclick = () => {
             if (state.sessionId) {

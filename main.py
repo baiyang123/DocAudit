@@ -324,6 +324,139 @@ async def download_document(session_id: str):
         filename=filename
     )
 
+
+@app.post("/api/audit/stream")
+async def audit_contract_stream(
+    file: UploadFile = File(...),
+    template_path: Optional[str] = None
+):
+    """
+    流式审核接口 - 返回JSON格式的进度更新
+    """
+    print(f"\n[API] 收到流式审核请求：{file.filename}, 模板: {template_path}")
+
+    import json
+    from document_parser import extract_contract_text
+    from rules import run_rule_audit
+
+    # 先读取文件内容
+    content = await file.read()
+    filename = file.filename
+    ext = filename.split(".")[-1].lower()
+    can_edit = (ext == "docx")
+
+    async def generate_audit_stream():
+        try:
+
+            # 发送开始状态
+            yield f"data: {json.dumps({'type': 'start', 'message': '开始审核合同...'})}\n\n"
+            await asyncio.sleep(0.1)
+
+            # 1. 模板校验
+            if template_path and can_edit:
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'template_validation', 'message': '正在校验模板匹配度...'})}\n\n"
+                await asyncio.sleep(0.1)
+                try:
+                    template_file_path = template_manager.get_template_path(template_path)
+                    with open(template_file_path, "rb") as f:
+                        template_content = f.read()
+
+                    validator = TemplateValidator()
+                    validation = validator.validate(template_content, content, filename)
+
+                    if validation.get("valid"):
+                        yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'message': validation.get('message', '模板校验通过')})}\n\n"
+                    else:
+                        yield f"data: {json.dumps({'type': 'template_validation', 'valid': False, 'message': validation.get('message', '模板不匹配')})}\n\n"
+                        yield f"data: {json.dumps({'type': 'error', 'message': '模板校验失败，请使用正确的模板'})}\n\n"
+                        return
+                except Exception as e:
+                    yield f"data: {json.dumps({'type': 'progress', 'step': 'template_validation', 'message': f'模板校验出错: {str(e)}'})}\n\n"
+
+            # 2. 空白检测
+            if can_edit:
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'blank_detection', 'message': '正在检测空白项...'})}\n\n"
+                await asyncio.sleep(0.1)
+                try:
+                    detector = BlankDetector()
+                    blanks = detector.detect_all(content, filename)
+                    yield f"data: {json.dumps({'type': 'blank_detection', 'blanks': blanks, 'count': len(blanks)})}\n\n"
+                    await asyncio.sleep(0.1)
+                except Exception as e:
+                    yield f"data: {json.dumps({'type': 'progress', 'step': 'blank_detection', 'message': f'空白检测出错: {str(e)}'})}\n\n"
+
+            # 3. 提取文本
+            yield f"data: {json.dumps({'type': 'progress', 'step': 'extract_text', 'message': '正在提取合同文本...'})}\n\n"
+            await asyncio.sleep(0.1)  # 给前端时间显示进度
+            contract_text = extract_contract_text(content, filename)
+
+            if not contract_text or len(contract_text.strip()) < 20:
+                yield f"data: {json.dumps({'type': 'error', 'message': '文件内容过少或无法解析'})}\n\n"
+                return
+
+            # 4. 规则审核
+            yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': '正在执行规则审核...'})}\n\n"
+            await asyncio.sleep(0.1)
+            try:
+                rule_results = run_rule_audit(contract_text)
+                yield f"data: {json.dumps({'type': 'rule_audit', 'results': rule_results, 'count': len(rule_results)})}\n\n"
+                await asyncio.sleep(0.1)
+            except Exception as e:
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': f'规则审核出错: {str(e)}'})}\n\n"
+
+            # 5. 切分文本
+            yield f"data: {json.dumps({'type': 'progress', 'step': 'split_text', 'message': '正在智能切分合同文本...'})}\n\n"
+            await asyncio.sleep(0.1)
+            from audit_engine import split_contract
+            chunks = split_contract(contract_text)
+            total_chunks = len(chunks)
+            yield f"data: {json.dumps({'type': 'split_complete', 'total_chunks': total_chunks, 'message': f'已将合同切分为 {total_chunks} 个片段'})}\n\n"
+            await asyncio.sleep(0.1)
+
+            # 6. 逐个审核片段
+            chunk_results = []
+            for i, chunk in enumerate(chunks):
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'audit_chunk', 'chunk_index': i, 'total_chunks': total_chunks, 'message': f'正在审核第 {i+1}/{total_chunks} 个片段...'})}\n\n"
+                await asyncio.sleep(0.1)
+
+                # 构建提示词
+                from audit_engine import build_audit_prompt, call_deepseek_api
+                prompt = build_audit_prompt(chunk)
+                result = call_deepseek_api(prompt)
+                chunk_results.append(result)
+
+                yield f"data: {json.dumps({'type': 'chunk_complete', 'chunk_index': i, 'total_chunks': total_chunks, 'message': f'第 {i+1} 个片段审核完成'})}\n\n"
+                await asyncio.sleep(0.1)
+
+            # 7. 汇总结果
+            if total_chunks > 1:
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'summary', 'message': '正在生成汇总报告...'})}\n\n"
+                from audit_engine import build_summary_prompt, call_deepseek_api_stream
+                summary_prompt = build_summary_prompt(chunk_results)
+
+                # 流式输出汇总
+                summary_text = ""
+                for chunk in call_deepseek_api_stream(summary_prompt):
+                    summary_text += chunk
+                    # 可以选择性地发送中间更新
+                audit_result = summary_text
+            else:
+                audit_result = chunk_results[0] if chunk_results else ""
+
+            # 8. 保存session
+            session_id = str(uuid.uuid4())
+            document_editor.save_temp_file(content, session_id, filename)
+
+            # 发送最终结果
+            yield f"data: {json.dumps({'type': 'complete', 'session_id': session_id, 'can_edit': can_edit, 'audit_result': audit_result})}\n\n"
+
+        except HTTPException as e:
+            yield f"data: {json.dumps({'type': 'error', 'message': e.detail})}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'message': f'审核出错: {str(e)}'})}\n\n"
+
+    return StreamingResponse(generate_audit_stream(), media_type="text/event-stream")
+
 if __name__ == "__main__":
     print("[INFO] 启动合同审核服务...")
     uvicorn.run(app, host="0.0.0.0", port=8000)
