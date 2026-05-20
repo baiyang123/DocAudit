@@ -3,8 +3,8 @@ import os
 from io import BytesIO
 from docx import Document
 import PyPDF2
-# from PIL import Image
-# import pytesseract
+from PIL import Image
+import pytesseract
 
 def extract_text_from_docx(file_content: bytes) -> str:
     print(f"[DOCX解析] 开始解析docx文件，大小：{len(file_content)} 字节")
@@ -35,17 +35,18 @@ def extract_text_from_pdf(file_content: bytes) -> str:
         print(f"[PDF解析] 失败：{str(e)}")
         raise ValueError(f"解析PDF文件失败，请确认文件是有效的PDF文档：{str(e)}")
 
-# def extract_text_from_image(file_content: bytes) -> str:
-#     print(f"[图片解析] 开始解析图片，大小：{len(file_content)} 字节")
-#     try:
-#         image = Image.open(BytesIO(file_content))
-#         print(f"[图片解析] 图片格式：{image.format}，尺寸：{image.size}")
-#         text = pytesseract.image_to_string(image, lang="chi_sim")
-#         print(f"[图片解析] 成功解析，提取文本长度：{len(text)} 字符")
-#         return text
-#     except Exception as e:
-#         print(f"[图片解析] 失败：{str(e)}")
-#         raise ValueError(f"解析图片失败，请确认文件是有效的图片格式：{str(e)}")
+def extract_text_from_image(file_content: bytes) -> str:
+    print(f"[图片解析] 开始解析图片，大小：{len(file_content)} 字节")
+    try:
+        image = Image.open(BytesIO(file_content))
+        print(f"[图片解析] 图片格式：{image.format}，尺寸：{image.size}")
+        # 使用中文OCR
+        text = pytesseract.image_to_string(image, lang="chi_sim")
+        print(f"[图片解析] 成功解析，提取文本长度：{len(text)} 字符")
+        return text
+    except Exception as e:
+        print(f"[图片解析] 失败：{str(e)}")
+        raise ValueError(f"解析图片失败，请确认文件是有效的图片格式：{str(e)}")
 
 def extract_contract_text(file_content: bytes, filename: str) -> str:
     ext = os.path.splitext(filename)[1].lower()

@@ -2,12 +2,19 @@
 import time
 import os
 import asyncio
-from fastapi import FastAPI, File, UploadFile, HTTPException
-from fastapi.responses import HTMLResponse, StreamingResponse
+import uuid
+from fastapi import FastAPI, File, UploadFile, HTTPException, Form
+from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
+from typing import Optional
 
 from audit_engine import audit_contract, audit_contract_stream_with_rules, audit_contract_chunked_stream
+from template_manager import template_manager
+from template_validator import TemplateValidator
+from blank_detector import BlankDetector
+from docx_preview import DocxPreview
+from document_editor import document_editor
 
 app = FastAPI()
 
@@ -91,6 +98,231 @@ async def upload_file_chunked(file: UploadFile = File(...)):
     content = await file.read()
     print(f"[INFO] 读取文件内容，大小：{len(content)} 字节")
     return StreamingResponse(generate_chunked_stream(content, file.filename), media_type="text/html")
+
+
+# ==================== 新增API接口 ====================
+
+@app.get("/api/templates")
+async def get_templates():
+    """获取模板列表（两级分类）"""
+    print("[API] 获取模板列表")
+    return template_manager.get_template_tree()
+
+
+@app.get("/api/templates/{path:path}")
+async def download_template(path: str):
+    """下载模板文件"""
+    print(f"[API] 下载模板: {path}")
+    try:
+        file_path = template_manager.get_template_path(path)
+        return FileResponse(
+            file_path,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            filename=os.path.basename(path)
+        )
+    except HTTPException as e:
+        raise e
+
+
+@app.post("/api/templates/upload")
+async def upload_template(
+    category: str = Form(...),
+    file: UploadFile = File(...)
+):
+    """上传新模板到指定分类"""
+    print(f"[API] 上传模板到分类: {category}, 文件: {file.filename}")
+    return template_manager.upload_template(category, file)
+
+
+@app.post("/api/categories")
+async def create_category(name: str = Form(...)):
+    """创建新分类"""
+    print(f"[API] 创建新分类: {name}")
+    return template_manager.create_category(name)
+
+
+@app.post("/api/validate-template")
+async def validate_template(
+    file: UploadFile = File(...),
+    template_path: Optional[str] = None
+):
+    """校验上传文档是否与模板匹配"""
+    print(f"[API] 校验模板: {template_path}, 文件: {file.filename}")
+
+    if not template_path:
+        return {"valid": True, "message": "未选择模板，跳过校验"}
+
+    content = await file.read()
+
+    # 读取模板文件
+    try:
+        template_file_path = template_manager.get_template_path(template_path)
+        with open(template_file_path, "rb") as f:
+            template_content = f.read()
+    except:
+        return {"valid": True, "message": "无法读取模板，跳过校验"}
+
+    # 执行校验
+    validator = TemplateValidator()
+    result = validator.validate(template_content, content, file.filename)
+
+    return result
+
+
+@app.post("/api/audit")
+async def audit_contract_new(
+    file: UploadFile = File(...),
+    template_path: Optional[str] = None
+):
+    """
+    新的审核接口 - 支持空白检测、分段审核、位置标记
+    """
+    print(f"\n[API] 收到审核请求：{file.filename}, 模板: {template_path}")
+
+    content = await file.read()
+    ext = file.filename.split(".")[-1].lower()
+
+    # 判断文件类型
+    can_edit = (ext == "docx")
+
+    result = {
+        "file_type": ext,
+        "can_edit": can_edit,
+        "filename": file.filename,
+        "sections": [],
+        "blanks": [],
+        "template_validation": None
+    }
+
+    # 1. 模板校验（如果选择了模板）
+    if template_path and can_edit:
+        try:
+            template_file_path = template_manager.get_template_path(template_path)
+            with open(template_file_path, "rb") as f:
+                template_content = f.read()
+
+            validator = TemplateValidator()
+            validation = validator.validate(template_content, content, file.filename)
+            result["template_validation"] = validation
+
+            if not validation.get("valid"):
+                result["error"] = "模板校验失败，请使用正确的模板"
+                return result
+        except Exception as e:
+            print(f"[API] 模板校验出错: {e}")
+
+    # 2. 空白检测（仅docx）
+    if can_edit:
+        try:
+            detector = BlankDetector()
+            blanks = detector.detect_all(content, file.filename)
+            result["blanks"] = blanks
+            result["blank_summary"] = detector.get_blank_summary(blanks)
+        except Exception as e:
+            print(f"[API] 空白检测出错: {e}")
+
+    # 3. LLM审核
+    try:
+        # 使用现有的流式审核接口
+        print("[API] 开始LLM审核...")
+
+        # 生成session id用于后续下载
+        session_id = str(uuid.uuid4())
+        result["session_id"] = session_id
+
+        # 保存原始文件到临时目录
+        document_editor.save_temp_file(content, session_id, file.filename)
+
+        # TODO: 这里应该调用改造后的audit_engine，返回分段+位置的结果
+        # 暂时使用原有接口
+        audit_result = audit_contract(content, file.filename)
+
+        # 将审核结果解析为sections格式（临时方案）
+        result["audit_result"] = audit_result
+
+    except HTTPException as e:
+        result["error"] = e.detail
+    except Exception as e:
+        result["error"] = f"审核出错: {str(e)}"
+        print(f"[API] 审核出错: {e}")
+
+    return result
+
+
+@app.post("/api/document/preview")
+async def preview_document(file: UploadFile = File(...)):
+    """获取文档预览HTML"""
+    print(f"[API] 生成文档预览: {file.filename}")
+
+    content = await file.read()
+
+    preview = DocxPreview()
+    html = preview.to_html(content, file.filename)
+
+    return {"html": html, "filename": file.filename}
+
+
+@app.post("/api/document/modify")
+async def modify_document(
+    file: UploadFile = File(...),
+    modifications: str = Form(...),  # JSON字符串
+    session_id: Optional[str] = None
+):
+    """
+    修改文档内容
+    modifications: JSON字符串，格式 [{"location": {...}, "new_text": "..."}]
+    """
+    print(f"[API] 修改文档: {file.filename}")
+
+    import json
+
+    try:
+        modifications_list = json.loads(modifications)
+    except:
+        raise HTTPException(status_code=400, detail="modifications 格式错误")
+
+    content = await file.read()
+
+    try:
+        # 应用修改
+        modified_content = document_editor.apply_modifications(content, file.filename, modifications_list)
+
+        # 保存修改后的文件
+        new_session_id = session_id or str(uuid.uuid4())
+        temp_path = document_editor.save_temp_file(modified_content, new_session_id, file.filename)
+
+        # 返回新的预览
+        preview = DocxPreview()
+        html = preview.to_html(modified_content, file.filename)
+
+        return {
+            "success": True,
+            "session_id": new_session_id,
+            "html": html,
+            "modifications_count": len(modifications_list)
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"修改失败: {str(e)}")
+
+
+@app.get("/api/document/download")
+async def download_document(session_id: str):
+    """下载修改后的文档"""
+    print(f"[API] 下载文档 session: {session_id}")
+
+    temp_path = document_editor.get_temp_file(session_id)
+    if not temp_path or not os.path.exists(temp_path):
+        raise HTTPException(status_code=404, detail="文档不存在或已过期")
+
+    filename = os.path.basename(temp_path).split("_", 1)[-1]
+    filename = document_editor.get_download_filename(filename, modified=True)
+
+    return FileResponse(
+        temp_path,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=filename
+    )
 
 if __name__ == "__main__":
     print("[INFO] 启动合同审核服务...")

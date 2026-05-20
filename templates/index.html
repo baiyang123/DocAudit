@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>合同智能审核助手</title>
+    <title>合同智能审核系统</title>
     <style>
         * { box-sizing: border-box; }
         body {
@@ -14,8 +14,32 @@
             color: #2c3e50;
         }
         .container {
-            max-width: 1200px;
+            max-width: 1400px;
             margin: 0 auto;
+        }
+        .header {
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+        .header h1 {
+            color: #1e466e;
+            margin: 0 0 0.5rem 0;
+        }
+        .step-indicator {
+            display: flex;
+            justify-content: center;
+            margin-bottom: 2rem;
+        }
+        .step {
+            padding: 0.5rem 1.5rem;
+            background: #e0e0e0;
+            border-radius: 20px;
+            margin: 0 0.5rem;
+            color: #666;
+        }
+        .step.active {
+            background: #3498db;
+            color: white;
         }
         .card {
             background: white;
@@ -24,16 +48,62 @@
             padding: 2rem;
             margin-bottom: 2rem;
         }
-        h1 {
-            font-size: 1.8rem;
+        .template-selector {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 1rem;
+            margin-top: 1rem;
+        }
+        .template-category {
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            padding: 1rem;
+        }
+        .template-category h4 {
+            margin: 0 0 0.5rem 0;
             color: #1e466e;
-            margin-top: 0;
+        }
+        .template-item {
+            display: flex;
+            align-items: center;
+            padding: 0.5rem;
+            margin: 0.25rem 0;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .template-item:hover {
+            background: #f0f0f0;
+        }
+        .template-item.selected {
+            background: #e3f2fd;
+            border: 1px solid #3498db;
+        }
+        .template-name {
+            flex: 1;
+            font-size: 0.9rem;
+        }
+        .template-actions button {
+            padding: 0.25rem 0.5rem;
+            margin-left: 0.25rem;
+            font-size: 0.8rem;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .btn-download {
+            background: #95a5a6;
+            color: white;
+        }
+        .btn-select {
+            background: #3498db;
+            color: white;
         }
         .upload-area {
             border: 2px dashed #bdc3c7;
             border-radius: 12px;
             background: #fafcfd;
-            padding: 2rem;
+            padding: 3rem;
             text-align: center;
             transition: all 0.2s ease;
             cursor: pointer;
@@ -42,34 +112,104 @@
             border-color: #3498db;
             background: #edf5fc;
         }
-        .upload-icon {
-            font-size: 48px;
-            margin-bottom: 1rem;
-        }
         .upload-btn {
             background: #3498db;
             color: white;
             border: none;
-            padding: 10px 24px;
+            padding: 12px 30px;
             border-radius: 40px;
             font-size: 1rem;
             cursor: pointer;
             margin-top: 1rem;
+        }
+        .result-container {
+            display: grid;
+            grid-template-columns: 350px 1fr;
+            gap: 1.5rem;
+            height: 600px;
+        }
+        .issues-panel {
+            background: #f8f9fa;
+            border-radius: 12px;
+            padding: 1rem;
+            overflow-y: auto;
+        }
+        .preview-panel {
+            background: white;
+            border: 1px solid #e9ecef;
+            border-radius: 12px;
+            padding: 1.5rem;
+            overflow-y: auto;
+        }
+        .issue-item {
+            padding: 0.75rem;
+            margin: 0.5rem 0;
+            border-radius: 8px;
+            cursor: pointer;
             transition: background 0.2s;
         }
-        .upload-btn:hover {
-            background: #2980b9;
+        .issue-item:hover {
+            background: #e3f2fd;
         }
-        .file-info {
-            margin-top: 1rem;
-            font-size: 0.9rem;
-            color: #7f8c8d;
+        .issue-item.blank {
+            background: #fff3cd;
+            border-left: 3px solid #ffc107;
         }
-        .loading {
-            display: none;
-            text-align: center;
-            padding: 2rem;
+        .issue-item.risk {
+            background: #f8d7da;
+            border-left: 3px solid #dc3545;
         }
+        .issue-type {
+            font-weight: bold;
+            font-size: 0.8rem;
+            text-transform: uppercase;
+        }
+        .issue-message {
+            margin: 0.25rem 0;
+        }
+        .document-preview table {
+            border-collapse: collapse;
+            width: 100%;
+            margin: 1rem 0;
+        }
+        .document-preview table,
+        .document-preview th,
+        .document-preview td {
+            border: 1px solid #ddd;
+        }
+        .document-preview th,
+        .document-preview td {
+            padding: 8px;
+            text-align: left;
+        }
+        .document-preview th {
+            background: #f5f5f5;
+        }
+        .blank-item {
+            background: #fff3cd !important;
+            border: 2px solid #ffc107 !important;
+        }
+        .highlighted {
+            background: #ffeb3b !important;
+            transition: background 0.3s;
+        }
+        .btn-primary {
+            background: #27ae60;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            border-radius: 40px;
+            font-size: 1rem;
+            cursor: pointer;
+        }
+        .file-readonly-notice {
+            background: #fff3cd;
+            border: 1px solid #ffc107;
+            border-radius: 8px;
+            padding: 1rem;
+            margin: 1rem 0;
+        }
+        .hidden { display: none; }
         .spinner {
             border: 4px solid #f3f3f3;
             border-top: 4px solid #3498db;
@@ -77,219 +217,497 @@
             width: 40px;
             height: 40px;
             animation: spin 1s linear infinite;
-            margin: 0 auto 1rem;
+            margin: 20px auto;
         }
         @keyframes spin {
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
         }
-        .result-area {
-            background: #f8f9fa;
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
+            z-index: 1000;
+        }
+        .modal.active {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .modal-content {
+            background: white;
+            padding: 2rem;
             border-radius: 12px;
-            padding: 1rem;
-            font-family: 'Segoe UI', monospace;
-            font-size: 0.95rem;
-            line-height: 1.5;
-            border: 1px solid #e9ecef;
-            max-height: 600px;
-            overflow-y: auto;
+            width: 400px;
         }
-        .error {
-            color: #e74c3c;
-            background: #fef3f2;
-            border: 1px solid #fcd9d7;
-            border-radius: 8px;
-            padding: 1rem;
+        .modal-content input {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            margin: 1rem 0;
         }
-        hr {
-            margin: 2rem 0;
+        .modal-buttons {
+            display: flex;
+            gap: 1rem;
+        }
+        .modal-buttons button {
+            flex: 1;
+            padding: 10px;
             border: none;
-            border-top: 1px solid #ecf0f1;
-        }
-        footer {
-            text-align: center;
-            font-size: 0.8rem;
-            color: #95a5a6;
-            margin-top: 2rem;
-        }
-        .audit-options {
-            margin-bottom: 1.5rem;
-            padding: 1rem;
-            background: #f8f9fa;
-            border-radius: 8px;
-        }
-        .audit-options label {
-            margin-right: 1.5rem;
+            border-radius: 4px;
             cursor: pointer;
-        }
-        .audit-options input[type="radio"] {
-            margin-right: 0.5rem;
         }
     </style>
 </head>
 <body>
     <div class="container">
-        <div class="card">
-            <h1>📄 合同智能审核助手</h1>
-            <p>上传合同文件（支持 .docx、.pdf 或图片），系统将自动进行常识风险识别和联东业务经验风险识别，并生成专业审核意见。</p>
-            
-            <div class="audit-options">
-                <strong>审核模式：</strong>
-                <label>
-                    <input type="radio" name="auditMode" value="normal" checked>
-                    标准审核（适合短合同）
-                </label>
-                <label>
-                    <input type="radio" name="auditMode" value="chunked">
-                    分拆审核（适合长合同，自动切分并发分析）
-                </label>
-            </div>
+        <div class="header">
+            <h1>📄 合同智能审核系统</h1>
+            <p>模板校验 · 空白检测 · 风险审核 · 在线修改</p>
+        </div>
 
-            <div id="uploadArea" class="upload-area">
-                <div class="upload-icon">📂</div>
+        <div class="step-indicator">
+            <div class="step active" id="step1-indicator">1. 选择模板</div>
+            <div class="step" id="step2-indicator">2. 上传合同</div>
+            <div class="step" id="step3-indicator">3. 审核结果</div>
+            <div class="step" id="step4-indicator">4. 完成下载</div>
+        </div>
+
+        <!-- Step 1: 选择模板 -->
+        <div class="card" id="step1">
+            <h2>选择合同模板</h2>
+            <p>请选择对应的合同模板，系统将校验上传的合同是否使用了正确的模板</p>
+            <div id="templateList" class="template-selector">
+                <div style="grid-column: 1/-1; text-align: center; padding: 2rem;">
+                    <div class="spinner"></div>
+                    <p>加载模板列表中...</p>
+                </div>
+            </div>
+            <div style="text-align: center; margin-top: 1.5rem;">
+                <button class="btn-primary" id="nextToStep2" disabled>下一步：上传合同</button>
+            </div>
+        </div>
+
+        <!-- Step 2: 上传合同 -->
+        <div class="card hidden" id="step2">
+            <h2>上传合同</h2>
+            <p>已选择模板：<strong id="selectedTemplateName">-</strong></p>
+            <p style="color: #666; font-size: 0.9rem;">
+                支持 .docx（完整功能）、.pdf（仅审核）、图片（仅审核，需OCR识别）
+            </p>
+            <div class="upload-area" id="uploadArea">
+                <div style="font-size: 48px;">📂</div>
                 <div>点击或拖拽文件至此区域上传</div>
-                <div class="file-info">支持 .docx, .pdf, .jpg, .png, .gif, .bmp 格式，文件大小不超过10MB</div>
-                <button id="fileInputBtn" class="upload-btn">选择文件</button>
-                <input type="file" id="fileInput" accept=".docx,.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tiff" style="display: none;">
+                <div style="font-size: 0.85rem; color: #999; margin-top: 0.5rem;">
+                    支持 .docx, .pdf, .jpg, .png，文件大小不超过10MB
+                </div>
+                <button class="upload-btn" id="fileInputBtn">选择文件</button>
+                <input type="file" id="fileInput" accept=".docx,.pdf,.jpg,.jpeg,.png" style="display: none;">
             </div>
-            <div id="loading" class="loading">
+            <div id="uploadStatus" class="hidden" style="text-align: center; margin-top: 1rem;">
                 <div class="spinner"></div>
-                <div>正在智能审核中，请稍候...</div>
+                <p>正在审核合同，请稍候...</p>
             </div>
         </div>
 
-        <div id="resultCard" class="card" style="display: none;">
-            <h2>✨ 审核报告</h2>
-            <div id="resultContent" class="result-area"></div>
+        <!-- Step 3: 审核结果 -->
+        <div class="card hidden" id="step3">
+            <h2>审核结���</h2>
+            <div id="readonlyNotice" class="file-readonly-notice hidden">
+                ⚠️ 当前文件类型仅支持查看审核结果，不支持在线修改。请下载后线下修改，或使用Word文档上传。
+            </div>
+            <div id="validationResult"></div>
+            <div class="result-container">
+                <div class="issues-panel">
+                    <h3 style="margin-top: 0;">问题列表</h3>
+                    <div id="issuesList">
+                        <p style="color: #999;">加载中...</p>
+                    </div>
+                </div>
+                <div class="preview-panel">
+                    <h3 style="margin-top: 0;">文档预览</h3>
+                    <div id="documentPreview" class="document-preview">
+                        <p style="color: #999;">预览加载中...</p>
+                    </div>
+                </div>
+            </div>
+            <div style="text-align: center; margin-top: 1.5rem;">
+                <button class="btn-primary hidden" id="downloadBtn">下载修改后的文档</button>
+                <button class="upload-btn" id="backToStep2" style="margin-left: 1rem;">重新上传</button>
+            </div>
         </div>
-        <footer>
-            本工具使用 DeepSeek API 提供智能分析，不存储任何文件。<br>
-            <span id="errorMsg" style="color: #e74c3c; display: none;"></span>
-        </footer>
+
+        <!-- 编辑弹窗 -->
+        <div class="modal" id="editModal">
+            <div class="modal-content">
+                <h3>修改内容</h3>
+                <p id="editDescription"></p>
+                <input type="text" id="editInput" placeholder="请输入新内容">
+                <div class="modal-buttons">
+                    <button id="cancelEdit" style="background: #95a5a6; color: white;">取消</button>
+                    <button id="saveEdit" style="background: #27ae60; color: white;">保存</button>
+                </div>
+            </div>
+        </div>
     </div>
 
     <script>
-        const uploadArea = document.getElementById('uploadArea');
-        const fileInput = document.getElementById('fileInput');
-        const fileInputBtn = document.getElementById('fileInputBtn');
-        const loadingDiv = document.getElementById('loading');
-        const resultCard = document.getElementById('resultCard');
-        const resultContent = document.getElementById('resultContent');
-        const errorMsgSpan = document.getElementById('errorMsg');
+        // 全局状态
+        const state = {
+            selectedTemplate: null,
+            uploadedFile: null,
+            auditResult: null,
+            sessionId: null,
+            modifications: []
+        };
 
-        function showError(msg) {
-            errorMsgSpan.textContent = msg;
-            errorMsgSpan.style.display = 'block';
-            setTimeout(() => { errorMsgSpan.style.display = 'none'; }, 5000);
-        }
+        // 加载模板列表
+        async function loadTemplates() {
+            try {
+                const response = await fetch('/api/templates');
+                const data = await response.json();
 
-        function getAuditMode() {
-            const radios = document.querySelectorAll('input[name="auditMode"]');
-            for (const radio of radios) {
-                if (radio.checked) {
-                    return radio.value;
+                const container = document.getElementById('templateList');
+                if (data.categories && data.categories.length > 0) {
+                    container.innerHTML = data.categories.map(cat => `
+                        <div class="template-category">
+                            <h4>${cat.name}</h4>
+                            ${cat.templates.map(tmpl => `
+                                <div class="template-item" data-id="${tmpl.id}" data-name="${tmpl.name}">
+                                    <span class="template-name">${tmpl.name}</span>
+                                    <div class="template-actions">
+                                        <button class="btn-download" onclick="downloadTemplate('${tmpl.id}')">下载</button>
+                                        <button class="btn-select" onclick="selectTemplate('${tmpl.id}', '${tmpl.name}', this)">选择</button>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `).join('');
+                } else {
+                    container.innerHTML = '<p style="grid-column: 1/-1; text-align: center;">暂无模板</p>';
                 }
+            } catch (error) {
+                console.error('加载模板失败:', error);
+                document.getElementById('templateList').innerHTML = '<p style="color: red;">加载模板失败</p>';
             }
-            return 'normal';
         }
 
+        // 下载模板
+        async function downloadTemplate(templateId) {
+            window.open(`/api/templates/${encodeURIComponent(templateId)}`, '_blank');
+        }
+
+        // 选择模板
+        function selectTemplate(id, name, element) {
+            // 清除之前的选择
+            document.querySelectorAll('.template-item').forEach(el => el.classList.remove('selected'));
+            element.classList.add('selected');
+
+            state.selectedTemplate = { id, name };
+            document.getElementById('selectedTemplateName').textContent = name;
+            document.getElementById('nextToStep2').disabled = false;
+        }
+
+        // 显示步骤
+        function showStep(stepNum) {
+            for (let i = 1; i <= 4; i++) {
+                document.getElementById(`step${i}`).classList.toggle('hidden', i !== stepNum);
+                document.getElementById(`step${i}-indicator`).classList.toggle('active', i === stepNum);
+            }
+        }
+
+        // 上传文件
         async function uploadFile(file) {
             if (!file) return;
-            
-            const allowedTypes = [
-                'application/pdf', 
-                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                'image/jpeg',
-                'image/png',
-                'image/gif',
-                'image/bmp',
-                'image/tiff'
-            ];
-            const allowedExtensions = ['.docx', '.pdf', '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tiff'];
-            
-            const fileName = file.name.toLowerCase();
-            const hasValidExtension = allowedExtensions.some(ext => fileName.endsWith(ext));
-            
-            if (!allowedTypes.includes(file.type) && !hasValidExtension) {
-                showError('不支持的文件格式，请上传 .docx、.pdf 或图片文件。');
-                return;
-            }
-            if (file.size > 10 * 1024 * 1024) {
-                showError('文件大小不能超过10MB。');
+
+            if (!state.selectedTemplate) {
+                alert('请先选择模板');
                 return;
             }
 
-            loadingDiv.style.display = 'block';
-            resultCard.style.display = 'none';
-            errorMsgSpan.style.display = 'none';
+            const validTypes = [
+                'application/pdf',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'image/jpeg',
+                'image/png'
+            ];
+
+            const allowedExtensions = ['.docx', '.pdf', '.jpg', '.jpeg', '.png'];
+            const fileName = file.name.toLowerCase();
+            const hasValidExtension = allowedExtensions.some(ext => fileName.endsWith(ext));
+
+            if (!hasValidExtension) {
+                alert('不支持的文件格式，请上传 .docx、.pdf 或图片文件。');
+                return;
+            }
+
+            if (file.size > 10 * 1024 * 1024) {
+                alert('文件大小不能超过10MB。');
+                return;
+            }
+
+            document.getElementById('uploadStatus').classList.remove('hidden');
 
             const formData = new FormData();
             formData.append('file', file);
-
-            const auditMode = getAuditMode();
-            const url = auditMode === 'chunked' ? '/upload/chunked' : '/upload/stream';
+            formData.append('template_path', state.selectedTemplate.id);
 
             try {
-                const response = await fetch(url, {
+                const response = await fetch('/api/audit', {
                     method: 'POST',
                     body: formData
                 });
 
+                const result = await response.json();
+
                 if (!response.ok) {
-                    const errorData = await response.json();
-                    throw new Error(errorData.detail || '请求失败');
+                    throw new Error(result.detail || '审核失败');
                 }
 
-                resultCard.style.display = 'block';
-                resultContent.innerHTML = '';
-                
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder('utf-8');
-                
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    const chunk = decoder.decode(value, { stream: true });
-                    resultContent.innerHTML += chunk;
-                    resultContent.scrollTop = resultContent.scrollHeight;
-                }
+                state.uploadedFile = file;
+                state.auditResult = result;
+                state.sessionId = result.session_id;
+
+                displayAuditResult(result);
+                showStep(3);
+
             } catch (error) {
                 console.error('Upload error:', error);
-                showError(error.message || '网络错误，请检查服务是否启动。');
+                alert(error.message || '审核失败，请重试');
             } finally {
-                loadingDiv.style.display = 'none';
+                document.getElementById('uploadStatus').classList.add('hidden');
             }
         }
 
-        fileInput.addEventListener('change', (e) => {
+        // 显示审核结果
+        function displayAuditResult(result) {
+            const readonlyNotice = document.getElementById('readonlyNotice');
+            const downloadBtn = document.getElementById('downloadBtn');
+
+            // 显示只读提示
+            if (!result.can_edit) {
+                readonlyNotice.classList.remove('hidden');
+                downloadBtn.classList.add('hidden');
+            } else {
+                readonlyNotice.classList.add('hidden');
+                downloadBtn.classList.remove('hidden');
+            }
+
+            // 显示模板校验结果
+            const validationResult = document.getElementById('validationResult');
+            if (result.template_validation) {
+                const tv = result.template_validation;
+                if (tv.valid) {
+                    validationResult.innerHTML = `<div style="background: #d4edda; color: #155724; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">✅ ${tv.message}</div>`;
+                } else {
+                    validationResult.innerHTML = `<div style="background: #f8d7da; color: #721c24; padding: 1rem; border-radius: 8px; margin-bottom: 1rem;">❌ ${tv.message}</div>`;
+                }
+            }
+
+            // 显示问题列表
+            const issuesList = document.getElementById('issuesList');
+            const allIssues = [];
+
+            // 添加空白项
+            if (result.blanks && result.blanks.length > 0) {
+                result.blanks.forEach((blank, idx) => {
+                    allIssues.push({
+                        type: 'blank',
+                        message: blank.description,
+                        location: blank.location,
+                        index: idx
+                    });
+                });
+            }
+
+            // 显示问题数量
+            if (allIssues.length === 0) {
+                issuesList.innerHTML = '<p style="color: #27ae60;">✅ 未发现明显问题</p>';
+            } else {
+                issuesList.innerHTML = allIssues.map(issue => `
+                    <div class="issue-item ${issue.type}" data-issue-index="${issue.index}" onclick="highlightIssue(${issue.index})">
+                        <div class="issue-type">${issue.type === 'blank' ? '⚪ 空白项' : '⚠️ 风险项'}</div>
+                        <div class="issue-message">${issue.message}</div>
+                    </div>
+                `).join('');
+            }
+
+            // 加载文档预览
+            loadDocumentPreview(result);
+        }
+
+        // 加载文档预览
+        async function loadDocumentPreview(result) {
+            const preview = document.getElementById('documentPreview');
+
+            if (!result.can_edit) {
+                // 非docx文件，显示文本内容
+                preview.innerHTML = `<div style="white-space: pre-wrap; font-family: monospace;">${result.audit_result || '审核结果加载中...'}</div>`;
+                return;
+            }
+
+            try {
+                // 重新上传文件获取预览
+                const formData = new FormData();
+                formData.append('file', state.uploadedFile);
+
+                const response = await fetch('/api/document/preview', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+                preview.innerHTML = data.html;
+
+                // 标记空白项
+                if (result.blanks) {
+                    result.blanks.forEach((blank, idx) => {
+                        const loc = blank.location;
+                        if (loc.type === 'paragraph') {
+                            const el = preview.querySelector(`[data-index="${loc.paragraph_index}"]`);
+                            if (el) {
+                                el.classList.add('blank-item');
+                                el.setAttribute('data-blank-index', idx);
+                                el.onclick = () => openEditModal(blank, idx);
+                            }
+                        } else if (loc.type === 'table') {
+                            const el = preview.querySelector(`[data-row="${loc.row}"][data-col="${loc.col}"]`);
+                            if (el) {
+                                el.classList.add('blank-item');
+                                el.setAttribute('data-blank-index', idx);
+                                el.onclick = () => openEditModal(blank, idx);
+                            }
+                        }
+                    });
+                }
+
+            } catch (error) {
+                console.error('预览加载失败:', error);
+                preview.innerHTML = '<p style="color: red;">预览加载失败</p>';
+            }
+        }
+
+        // 高亮问题
+        function highlightIssue(index) {
+            const el = document.querySelector(`[data-blank-index="${index}"]`);
+            if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                el.classList.add('highlighted');
+                setTimeout(() => el.classList.remove('highlighted'), 2000);
+            }
+        }
+
+        // 打开编辑弹窗
+        let currentEditBlank = null;
+        let currentEditIndex = null;
+
+        function openEditModal(blank, index) {
+            currentEditBlank = blank;
+            currentEditIndex = index;
+
+            document.getElementById('editDescription').textContent = blank.description;
+            document.getElementById('editInput').value = blank.location.text || '';
+            document.getElementById('editModal').classList.add('active');
+        }
+
+        // 保存编辑
+        async function saveEdit() {
+            const newText = document.getElementById('editInput').value;
+            if (!newText) {
+                alert('请输入内容');
+                return;
+            }
+
+            const modification = {
+                location: currentEditBlank.location,
+                new_text: newText
+            };
+
+            state.modifications.push(modification);
+
+            try {
+                const formData = new FormData();
+                formData.append('file', state.uploadedFile);
+                formData.append('modifications', JSON.stringify(state.modifications));
+                if (state.sessionId) {
+                    formData.append('session_id', state.sessionId);
+                }
+
+                const response = await fetch('/api/document/modify', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+
+                if (result.success) {
+                    state.sessionId = result.session_id;
+                    // 重新加载预览
+                    document.getElementById('documentPreview').innerHTML = result.html;
+
+                    // 重新标记空白项（排除已修改的）
+                    const preview = document.getElementById('documentPreview');
+                    if (state.auditResult.blanks) {
+                        state.auditResult.blanks.forEach((blank, idx) => {
+                            if (!state.modifications.some(m => m.location === blank.location)) {
+                                const loc = blank.location;
+                                if (loc.type === 'paragraph') {
+                                    const el = preview.querySelector(`[data-index="${loc.paragraph_index}"]`);
+                                    if (el) {
+                                        el.classList.add('blank-item');
+                                        el.onclick = () => openEditModal(blank, idx);
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
+
+            } catch (error) {
+                console.error('修改失败:', error);
+                alert('修改失败，请重试');
+            }
+
+            document.getElementById('editModal').classList.remove('active');
+        }
+
+        // 事件绑定
+        document.getElementById('nextToStep2').onclick = () => showStep(2);
+        document.getElementById('backToStep2').onclick = () => showStep(2);
+
+        document.getElementById('fileInputBtn').onclick = () => {
+            document.getElementById('fileInput').click();
+        };
+
+        document.getElementById('fileInput').onchange = (e) => {
             if (e.target.files.length) {
                 uploadFile(e.target.files[0]);
             }
-        });
+        };
 
-        fileInputBtn.addEventListener('click', () => {
-            fileInput.click();
-        });
-
+        const uploadArea = document.getElementById('uploadArea');
         ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
-            uploadArea.addEventListener(eventName, preventDefaults, false);
+            uploadArea.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+            });
         });
-
-        function preventDefaults(e) {
-            e.preventDefault();
-            e.stopPropagation();
-        }
 
         ['dragenter', 'dragover'].forEach(eventName => {
             uploadArea.addEventListener(eventName, () => {
                 uploadArea.classList.add('drag-over');
-            }, false);
+            });
         });
 
         ['dragleave', 'drop'].forEach(eventName => {
             uploadArea.addEventListener(eventName, () => {
                 uploadArea.classList.remove('drag-over');
-            }, false);
+            });
         });
 
         uploadArea.addEventListener('drop', (e) => {
@@ -299,6 +717,21 @@
                 uploadFile(files[0]);
             }
         });
+
+        document.getElementById('cancelEdit').onclick = () => {
+            document.getElementById('editModal').classList.remove('active');
+        };
+
+        document.getElementById('saveEdit').onclick = saveEdit;
+
+        document.getElementById('downloadBtn').onclick = () => {
+            if (state.sessionId) {
+                window.location.href = `/api/document/download?session_id=${state.sessionId}`;
+            }
+        };
+
+        // 初始化
+        loadTemplates();
     </script>
 </body>
 </html>

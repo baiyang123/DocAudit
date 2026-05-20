@@ -5,4 +5,4 @@ PyPDF2==3.0.1
 requests==2.31.0
 python-dotenv==1.0.0
 Pillow==10.1.0
-pytesseract==0.3.10 # Windows : 下载安装 Tesseract ，并将安装路径添加到系统环境变量 PATH
+pytesseract==0.3.10

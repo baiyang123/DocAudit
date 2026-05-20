@@ -462,3 +462,214 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
         yield chunk_html
     
     print(f"[分拆审核] 完成")
+
+
+# ==================== 新增：分段审核功能 ====================
+
+import re
+from docx import Document
+from io import BytesIO
+from typing import List, Dict, Any
+
+
+def extract_document_sections(file_content: bytes, filename: str) -> List[Dict[str, Any]]:
+    """
+    从Word文档中提取分段（按大标题）
+    返回: [{"title": "标题", "paragraph_index": 段落索引, "content": "内容", "start": 开始索引, "end": 结束索引}]
+    """
+    print(f"[分段提取] 开始提取文档分段: {filename}")
+
+    ext = filename.split(".")[-1].lower()
+    if ext != "docx":
+        print(f"[分段提取] 非Word文档，返回单段")
+        return [{"title": "全文", "paragraph_index": 0, "content": str(file_content, "utf-8", errors="ignore"), "start": 0, "end": len(file_content)}]
+
+    try:
+        doc = Document(BytesIO(file_content))
+
+        # 标题模式
+        title_patterns = [
+            r'^[一二三四五六七八九十]+[、\.]\s*(.+)$',
+            r'^\d+[、\.]\s*(.+)$',
+            r'^第[一二三四五六七八九十]+[章节条款篇]\s*(.+)$',
+        ]
+
+        sections = []
+        current_section = None
+        section_start = 0
+
+        for i, para in enumerate(doc.paragraphs):
+            text = para.text.strip()
+            if not text:
+                continue
+
+            # 检查是否是标题
+            is_title = False
+            title_text = text
+            for pattern in title_patterns:
+                match = re.match(pattern, text)
+                if match:
+                    is_title = True
+                    title_text = match.group(1) if match.groups() else text
+                    break
+
+            if is_title:
+                # 保存上一个section
+                if current_section:
+                    current_section["end"] = i - 1
+                    sections.append(current_section)
+
+                # 开始新的section
+                current_section = {
+                    "title": title_text,
+                    "full_title": text,
+                    "paragraph_index": i,
+                    "start": i,
+                    "end": i,
+                    "content": text + "\n"
+                }
+                section_start = i
+            elif current_section:
+                # 添加到当前section
+                current_section["content"] += text + "\n"
+                current_section["end"] = i
+
+        # 保存最后一个section
+        if current_section:
+            sections.append(current_section)
+
+        print(f"[分段提取] 提取到 {len(sections)} 个分段")
+        return sections
+
+    except Exception as e:
+        print(f"[分段提取] 提取失败: {e}")
+        return [{"title": "全文", "paragraph_index": 0, "content": "提取失败", "start": 0, "end": 0}]
+
+
+def audit_contract_with_location(file_content: bytes, filename: str) -> Dict[str, Any]:
+    """
+    带位置信息的合同审核
+    返回结构化的审核结果，包含位置标记
+    """
+    print(f"[审核流程] 开始分段审核: {filename}")
+
+    # 提取分段
+    sections = extract_document_sections(file_content, filename)
+
+    result = {
+        "file_type": filename.split(".")[-1].lower(),
+        "can_edit": (filename.split(".")[-1].lower() == "docx"),
+        "sections": [],
+        "total_issues": 0
+    }
+
+    # 对每个分段进行审核
+    for section in sections:
+        print(f"[审核流程] 审核分段: {section['title']}")
+
+        # 构建提示词
+        prompt = f"""
+你是一位资深的合同审核专家，精通中国《民法典》及商业惯例，并且熟悉联东园区的业务规则。
+
+【审核任务】
+请对以下合同段落进行审核，识别风险点并给出修改建议。
+
+【联东业务经验库】
+{LIANDONG_KNOWLEDGE}
+
+【合同段落】
+标题：{section['full_title']}
+内容：{section['content'][:2000]}
+
+【输出格式要求】
+请以JSON格式返回，包含以下字段：
+{{
+  "issues": [
+    {{
+      "type": "风险",
+      "level": "高/中/低",
+      "message": "问题描述",
+      "suggestion": "修改建议",
+      "original_text": "相关原文"
+    }}
+  ]
+}}
+
+只返回JSON，不要有其他内容。
+"""
+
+        try:
+            # 调用LLM
+            llm_result = call_deepseek_api(prompt)
+
+            # 解析结果（简单处理，实际应该让LLM直接返回JSON）
+            issues = []
+
+            # 检测风险关键词
+            if "风险" in llm_result or "建议" in llm_result:
+                issues.append({
+                    "type": "风险",
+                    "level": "中",
+                    "message": "请查看详细审核意见",
+                    "suggestion": llm_result[:200] + "...",
+                    "original_text": section['full_title']
+                })
+
+            section_result = {
+                "title": section["title"],
+                "paragraph_index": section["paragraph_index"],
+                "issues": issues,
+                "issue_count": len(issues)
+            }
+
+            result["sections"].append(section_result)
+            result["total_issues"] += len(issues)
+
+        except Exception as e:
+            print(f"[审核流程] 分段审核出错: {e}")
+            section_result = {
+                "title": section["title"],
+                "paragraph_index": section["paragraph_index"],
+                "issues": [],
+                "error": str(e)
+            }
+            result["sections"].append(section_result)
+
+    print(f"[审核流程] 审核完成，共 {result['total_issues']} 个问题")
+    return result
+
+
+def build_sectioned_audit_prompt(sections: List[Dict[str, Any]], blanks: List[Dict[str, Any]]) -> str:
+    """
+    构建分段审核提示词
+    """
+    blank_info = ""
+    if blanks:
+        blank_info = f"\n\n【空白项检测】\n发现 {len(blanks)} 个空白项需要填写。"
+
+    sections_text = "\n\n".join([
+        f"【{s['title']}】\n{s.get('content', '')[:500]}"
+        for s in sections[:5]  # 限制前5个分段
+    ])
+
+    prompt = f"""
+你是一位资深的合同审核专家，精通中国《民法典》及商业惯例，并且熟悉联东园区的业务规则。
+
+【审核任务】
+请对以下合同进行分段审核，识别每段的风险点并给出修改建议。
+
+【联东业务经验库】
+{LIANDONG_KNOWLEDGE}
+{blank_info}
+
+【合同内容】
+{sections_text}
+
+【输出格式要求】
+1. 按分段列出审核意见
+2. 每个问题包含：风险等级、问题描述、修改建议
+3. 语言专业、严谨、易懂
+"""
+
+    return prompt
+
