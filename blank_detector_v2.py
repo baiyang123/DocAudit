@@ -23,15 +23,20 @@ class BlankDetectorV2:
         r'\(\s*\)',                 # ( ) 只有空格
         r'（\s*待定\s*）',          # （待定）
         r'（\s*可选\s*）',          # （可选）
-        r'\s{10,}',                 # 10个以上连续空格（检测"甲方为                  项目"这种情况）
+        r'\s{8,}',                  # 8个以上连续空格
     ]
 
-    # 标签模式（字段名后跟冒号或顿号）
+    # 标签模式（通用规则，不硬编码具体字段名）
     LABEL_PATTERNS = [
-        r'([^：:、,，\s]{2,})[：:]\s*$',           # 项目地址：
-        r'([^：:、,，\s]{2,})、\s*$',              # 项目地址、
-        r'甲方为\s{5,}.*?项目',                   # 甲方为[大量空格]项目
-        r'乙方为\s{5,}.*?公司',                   # 乙方为[大量空格]公司
+        r'([^：:、,，\s]{2,10})[：:]\s*$',          # 项目地址：
+        r'([^：:、,，\s]{2,10})、\s*$',             # 项目地址、
+    ]
+
+    # 不完整值模式（如"岁以下"、"元/月"等，前面缺少数值）
+    INCOMPLETE_VALUE_PATTERNS = [
+        r'^[岁周岁年在元吨个个名份]{1,2}[以下/每每]\s*$',   # 岁以下、元/、个/等
+        r'^[元]\s*/\s*[月年吨天个]\s*$',                    # 元/月、元/年等（缺数额）
+        r'^[:：]\s*$',                                    # 只有冒号
     ]
 
     # 忽略模式（这些不算空白项）
@@ -39,7 +44,9 @@ class BlankDetectorV2:
         r'^\s*备注[:：]?.*$',                       # 备注栏
         r'^\s*其他[:：]?.*$',                       # 其他
         r'^\s*补充[:：]?.*$',                       # 补充
-        r'^\s*$',                                   # 纯空行
+        r'^\s*$',                                   # 纯空���
+        r'^[一二三四五六七八九十百千]+[、\.]\s*(.+)$',  # 章节标题：一、xxx
+        r'^\d+[、\.]\s*(.+)$',                      # 编号标题：1、xxx
     ]
 
     def __init__(self):
@@ -110,6 +117,21 @@ class BlankDetectorV2:
                     'confidence': '中'
                 })
 
+            # 检测不完整值（如"岁以下"、"元/"等）
+            for pattern in self.INCOMPLETE_VALUE_PATTERNS:
+                if re.match(pattern, line):
+                    # 尝试从前面的行获取字段名
+                    field_name = self._get_previous_field_name(lines, line_num)
+                    blanks.append({
+                        'type': 'text',
+                        'field': field_name or '不完整值',
+                        'position': f'第{line_num + 1}行',
+                        'current': line,
+                        'source': 'rule',
+                        'confidence': '高'
+                    })
+                    break
+
         return blanks
 
     def _detect_from_tables(self, tables: List[Dict]) -> List[Dict[str, Any]]:
@@ -159,6 +181,22 @@ class BlankDetectorV2:
 
         return blanks
 
+    def _get_previous_field_name(self, lines: List[str], current_line_num: int) -> str:
+        """从前面几行获取字段名"""
+        # 向前查找可能的字段名（最多查3行）
+        for i in range(max(0, current_line_num - 3), current_line_num):
+            prev_line = lines[i].strip()
+            if not prev_line:
+                continue
+
+            # 检查是否是字段名行（包含冒号或顿号，且较短）
+            if re.match(r'^[^：:、,，\s]{2,10}[：:、]$', prev_line):
+                # 去掉冒号/顿号
+                field_name = re.sub(r'[：:、]$', '', prev_line)
+                return field_name
+
+        return ""
+
     def _extract_field_name(self, text: str) -> str:
         """从文本中提取字段名"""
         # 尝试在占位符前面找字段名
@@ -167,24 +205,16 @@ class BlankDetectorV2:
         if match:
             return match.group(1)
 
-        # 检测 "甲方为[大量空格]项目" 这种情况
-        if '甲方为' in text and '项目' in text:
-            # 提取"甲方为"和"项目"中间的内容（如果有文字的话）
-            before_project = text.split('项目')[0]
-            if '为' in before_project:
-                return before_project.split('为')[0].strip() + '为'
-
-        # 检测 "乙方为[大量空格]公司" 这种情况
-        if '乙方为' in text and '公司' in text:
-            before_company = text.split('公司')[0]
-            if '为' in before_company:
-                return before_company.split('为')[0].strip() + '为'
-
         # 尝试提取前面的文字作为字段名
         if ':' in text or '：' in text:
             parts = re.split(r'[：:]', text, 1)
             if parts:
                 return parts[0].strip()
+
+        # 尝试匹配 "字段名 + 大量空格 + 内容" 的模式
+        match = re.search(r'([^：:、,，\s]{2,10})\s{8,}.*?(\S+)', text)
+        if match:
+            return match.group(1)
 
         return "未知字段"
 
