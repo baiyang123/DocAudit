@@ -211,15 +211,28 @@ async def audit_contract_new(
         except Exception as e:
             print(f"[API] 模板校验出错: {e}")
 
-    # 2. 空白检测（仅docx）
+    # 2. 空白检测（AI判空）
     if can_edit:
         try:
-            detector = BlankDetector()
-            blanks = detector.detect_all(content, file.filename)
-            result["blanks"] = blanks
-            result["blank_summary"] = detector.get_blank_summary(blanks)
+            from audit_engine import smart_split_contract_with_tables, detect_blanks_for_chunks
+            chunks = smart_split_contract_with_tables(content, file.filename)
+            contract_type = "保安服务合同" if "保安" in file.filename else "物业服务合同" if "物业" in file.filename else ""
+            blank_results = detect_blanks_for_chunks(chunks, contract_type)
+            result["blanks"] = blank_results["all"]
+            result["blank_summary"] = {
+                "total": blank_results["total"],
+                "by_chunk": {k: len(v) for k, v in blank_results["by_chunk"].items()}
+            }
         except Exception as e:
-            print(f"[API] 空白检测出错: {e}")
+            print(f"[API] AI空白检测出错: {e}")
+            # 失败时使用旧的方式
+            try:
+                detector = BlankDetector()
+                blanks = detector.detect_all(content, file.filename)
+                result["blanks"] = blanks
+                result["blank_summary"] = detector.get_blank_summary(blanks)
+            except Exception as e2:
+                print(f"[API] 备用空白检测也出错: {e2}")
 
     # 3. LLM审核
     try:
@@ -373,17 +386,8 @@ async def audit_contract_stream(
                 except Exception as e:
                     yield f"data: {json.dumps({'type': 'progress', 'step': 'template_validation', 'message': f'模板校验出错: {str(e)}'})}\n\n"
 
-            # 2. 空白检测
-            if can_edit:
-                yield f"data: {json.dumps({'type': 'progress', 'step': 'blank_detection', 'message': '正在检测空白项...'})}\n\n"
-                await asyncio.sleep(0.1)
-                try:
-                    detector = BlankDetector()
-                    blanks = detector.detect_all(content, filename)
-                    yield f"data: {json.dumps({'type': 'blank_detection', 'blanks': blanks, 'count': len(blanks)})}\n\n"
-                    await asyncio.sleep(0.1)
-                except Exception as e:
-                    yield f"data: {json.dumps({'type': 'progress', 'step': 'blank_detection', 'message': f'空白检测出错: {str(e)}'})}\n\n"
+            # 2. 空白检测（已移除 - 现在由 audit_contract_chunked_stream 中的AI判空处理）
+            # 注：旧的空白检测使用正则表达式，新的AI判空更准确且已集成到分拆审核中
 
             # 3. 提取文本
             yield f"data: {json.dumps({'type': 'progress', 'step': 'extract_text', 'message': '正在提取合同文本...'})}\n\n"
@@ -404,29 +408,49 @@ async def audit_contract_stream(
             except Exception as e:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': f'规则审核出错: {str(e)}'})}\n\n"
 
-            # 5. 切分文本
-            yield f"data: {json.dumps({'type': 'progress', 'step': 'split_text', 'message': '正在智能切分合同文本...'})}\n\n"
+            # 5. 智能切分（包含表格）和AI判空
+            yield f"data: {json.dumps({'type': 'progress', 'step': 'split_and_detect', 'message': '正在智能切分合同并检测空白项...'})}\n\n"
             await asyncio.sleep(0.1)
-            from audit_engine import split_contract
-            chunks = split_contract(contract_text)
+
+            from audit_engine import smart_split_contract_with_tables, detect_blanks_for_chunks
+            chunks = smart_split_contract_with_tables(content, filename)
             total_chunks = len(chunks)
+
+            # 推断合同类型
+            contract_type = ""
+            if "保安" in filename:
+                contract_type = "保安服务合同"
+            elif "物业" in filename:
+                contract_type = "物业服务合同"
+            elif "租赁" in filename:
+                contract_type = "租赁合同"
+
+            # AI判空
+            blank_results = detect_blanks_for_chunks(chunks, contract_type)
+
+            # 发送切分完成和空白检测结果
             yield f"data: {json.dumps({'type': 'split_complete', 'total_chunks': total_chunks, 'message': f'已将合同切分为 {total_chunks} 个片段'})}\n\n"
+            await asyncio.sleep(0.1)
+
+            # 发送AI判空结果
+            yield f"data: {json.dumps({'type': 'ai_blank_detection', 'blanks': blank_results['all'], 'by_chunk': blank_results['by_chunk'], 'total': blank_results['total']})}\n\n"
             await asyncio.sleep(0.1)
 
             # 6. 逐个审核片段
             chunk_results = []
             for i, chunk in enumerate(chunks):
-                yield f"data: {json.dumps({'type': 'progress', 'step': 'audit_chunk', 'chunk_index': i, 'total_chunks': total_chunks, 'message': f'正在审核第 {i+1}/{total_chunks} 个片段...'})}\n\n"
+                chunk_title = chunk.get("title", f"片段{i+1}") if isinstance(chunk, dict) else f"片段{i+1}"
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'audit_chunk', 'chunk_index': i, 'total_chunks': total_chunks, 'chunk_title': chunk_title, 'message': f'正在审核: {chunk_title}'})}\n\n"
                 await asyncio.sleep(0.1)
 
-                # 构建提示词（chunk 现在是字典，需要提取 content）
+                # 构建提示词
                 from audit_engine import build_audit_prompt, call_deepseek_api
                 chunk_content = chunk["content"] if isinstance(chunk, dict) else chunk
                 prompt = build_audit_prompt(chunk_content)
                 result = call_deepseek_api(prompt)
                 chunk_results.append(result)
 
-                yield f"data: {json.dumps({'type': 'chunk_complete', 'chunk_index': i, 'total_chunks': total_chunks, 'message': f'第 {i+1} 个片段审核完成'})}\n\n"
+                yield f"data: {json.dumps({'type': 'chunk_complete', 'chunk_index': i, 'total_chunks': total_chunks, 'chunk_title': chunk_title, 'message': f'{chunk_title} 审核完成'})}\n\n"
                 await asyncio.sleep(0.1)
 
             # 7. 汇总结果

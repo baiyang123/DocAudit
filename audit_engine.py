@@ -8,6 +8,163 @@ from config import DEEPSEEK_API_KEY, DEEPSEEK_API_URL, LIANDONG_KNOWLEDGE
 # 测试模式：使用 Mock 响应（不需要实际 API 调用）
 USE_MOCK = False
 
+# ==================== AI 判空配置 ====================
+
+def detect_blanks_with_ai(chunk: dict, contract_type: str = "") -> list:
+    """
+    使用 AI 检测片段中的空白项
+
+    Args:
+        chunk: 片段信息 {"title": "...", "content": "...", "type": "section/table"}
+        contract_type: 合同类型，如"物业服务合同"、"保安服务合同"
+
+    Returns:
+        空白项列表 [{"field": "字段名", "position": "位置", "current": "当前值", "reason": "原因"}]
+    """
+    if not DEEPSEEK_API_KEY:
+        print("[AI判空] API Key 未配置，跳过")
+        return []
+
+    chunk_title = chunk.get("title", "")
+    chunk_content = chunk.get("content", "")
+    chunk_type = chunk.get("type", "section")
+
+    # 表格类型的提示词调整
+    type_context = "这是一个合同附件表格" if chunk_type == "table" else f"这是合同的【{chunk_title}】部分"
+
+    prompt = f"""
+你是一位资深的合同审核专家，现在需要检查合同中哪些是需要填写但未填写的空白项。
+
+【检查原则】
+1. **核心要素必填**：任何影响合同效力的要素（编号、日期、金额、数量、当事人名称）
+2. **法律强制项**：法律要求的必备条款（如争议解决方式、违约责任）
+3. **业务关键项**：根据合同类型和上下文判断的关键业务信息
+4. **允许为空**：备注栏、补充条款、明确标注"可选"/"无"/"无需填写"的项目
+5. **不确定时标注**：如果无法确定是否必填，标注出来供人工确认
+
+【合同类型】
+{contract_type if contract_type else "通用合同"}
+
+{type_context}
+
+【合同内容】
+标题：{chunk_title}
+内容：
+{chunk_content[:3000]}
+
+【输出格式】
+请以JSON数组格式返回，只返回JSON，不要其他内容：
+[
+  {{"field": "字段名称", "position": "大致位置描述", "current": "当前内容（如空值、下划线等）", "reason": "为什么认为需要填写", "confidence": "高/中/低"}},
+  ...
+]
+
+如果没有发现空白项，返回空数组：[]
+
+注意：
+- field: 简洁的字段名，如"合同编号"、"甲方名称"、"服务期限"
+- position: 相对位置描述，如"第一行"、"表格第3行"、"费用条款中"
+- confidence: 根据上下文确信度的判断
+"""
+
+    try:
+        print(f"[AI判空] 正在分析片段: {chunk_title}")
+
+        headers = {
+            "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+            "Content-Type": "application/json"
+        }
+        payload = {
+            "model": "deepseek-chat",
+            "messages": [
+                {"role": "system", "content": "你是一个专业的合同审核助手，擅长识别合同中需要填写但未填写的空白项。你理解业务逻辑，能区分'正常空白'和'遗漏空白'。"},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"}
+        }
+
+        response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=30)
+        response.raise_for_status()
+        result = response.json()
+        content = result["choices"][0]["message"]["content"].strip()
+
+        # 解析 JSON
+        import json
+        blanks = json.loads(content)
+
+        # 确保返回的是列表
+        if isinstance(blanks, dict):
+            blanks = [blanks]
+        elif not isinstance(blanks, list):
+            blanks = []
+
+        # 添加片段信息
+        for blank in blanks:
+            blank["chunk_title"] = chunk_title
+            blank["chunk_type"] = chunk_type
+
+        print(f"[AI判空] 发现 {len(blanks)} 个空白项")
+        return blanks
+
+    except json.JSONDecodeError as e:
+        print(f"[AI判空] JSON解析失败: {e}")
+        # 尝试从非JSON响应中提取信息
+        return []
+    except Exception as e:
+        print(f"[AI判空] 检测失败: {e}")
+        return []
+
+
+def detect_blanks_for_chunks(chunks: list, contract_type: str = "") -> dict:
+    """
+    对所有片段进行AI判空（并发）
+
+    Args:
+        chunks: 片段列表
+        contract_type: 合同类型
+
+    Returns:
+        {"total": 总数, "by_chunk": {chunk_title: [blanks]}, "all": [all_blanks]}
+    """
+    if not chunks:
+        return {"total": 0, "by_chunk": {}, "all": []}
+
+    print(f"\n[AI判空] 开始检测 {len(chunks)} 个片段的空白项...")
+
+    all_blanks = []
+    blanks_by_chunk = {}
+
+    # 并发检测
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(chunks), 4)) as executor:
+        futures = {
+            executor.submit(detect_blanks_with_ai, chunk, contract_type): chunk
+            for chunk in chunks
+        }
+
+        for future in concurrent.futures.as_completed(futures):
+            chunk = futures[future]
+            try:
+                blanks = future.result()
+                chunk_title = chunk.get("title", f"片段{chunks.index(chunk)}")
+
+                if blanks:
+                    all_blanks.extend(blanks)
+                    blanks_by_chunk[chunk_title] = blanks
+            except Exception as e:
+                print(f"[AI判空] 片段检测出错: {e}")
+
+    result = {
+        "total": len(all_blanks),
+        "by_chunk": blanks_by_chunk,
+        "all": all_blanks
+    }
+
+    print(f"[AI判空] 检测完成，共发现 {result['total']} 个空白项\n")
+
+    return result
+
+
 # ==================== 智能拆分配置 ====================
 
 # 拆分阈值
@@ -1035,7 +1192,54 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
     # 3. 智能切分（包含表格）
     chunks = smart_split_contract_with_tables(file_content, filename)
     total_chunks = len(chunks)
-    
+
+    # 3.5 AI判空（在审核之前）
+    yield "<h3>🔍 AI 空白项检测</h3>"
+    yield "<div style='margin-bottom: 20px; padding: 15px; background: #e8f4fd; border-radius: 8px;'>"
+    yield "<p>正在检测合同中的空白项...</p>"
+    yield "</div>"
+
+    # 推断合同类型（从文件名或内容）
+    contract_type = ""
+    if "保安" in filename:
+        contract_type = "保安服务合同"
+    elif "物业" in filename:
+        contract_type = "物业服务合同"
+    elif "租赁" in filename:
+        contract_type = "租赁合同"
+    elif "采购" in filename:
+        contract_type = "采购合同"
+
+    blank_results = detect_blanks_for_chunks(chunks, contract_type)
+
+    # 输出空白项检测结果
+    if blank_results["total"] > 0:
+        yield "<div style='margin-bottom: 20px; padding: 15px; background: #fff3cd; border-left: 4px solid #ffc107; border-radius: 4px;'>"
+        yield f"<p><strong>⚠️ 发现 {blank_results['total']} 个需要关注的空白项</strong></p>"
+
+        for chunk_title, blanks in blank_results["by_chunk"].items():
+            yield f"<details style='margin: 10px 0;'>"
+            yield f"<summary style='cursor: pointer; font-weight: bold;'>📄 {chunk_title} ({len(blanks)}项)</summary>"
+            yield "<ul style='margin: 10px 0; padding-left: 20px;'>"
+            for blank in blanks:
+                confidence = blank.get("confidence", "中")
+                confidence_color = "red" if confidence == "高" else "orange" if confidence == "中" else "gray"
+                yield f"<li style='margin: 5px 0;'>"
+                yield f"<span style='color: {confidence_color}; font-size: 0.8em;'>[{confidence}]</span> "
+                yield f"<strong>{blank.get('field', '未知字段')}</strong>: "
+                yield f"{blank.get('current', '空')} - {blank.get('reason', '')}"
+                yield "</li>"
+            yield "</ul>"
+            yield "</details>"
+
+        yield "</div>"
+    else:
+        yield "<div style='margin-bottom: 20px; padding: 15px; background: #d4edda; border-left: 4px solid #28a745; border-radius: 4px;'>"
+        yield "<p>✅ 未发现明显的空白项，合同填写完整</p>"
+        yield "</div>"
+
+    yield "<hr style='margin: 20px 0; border: none; border-top: 1px solid #ddd;'>"
+
     # 如果只有一个片段，直接审核
     if total_chunks == 1:
         yield "<h3>🤖 AI 智能审核结果</h3>"
