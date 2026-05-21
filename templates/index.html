@@ -1470,7 +1470,7 @@
             }
 
             container.innerHTML = risks.map((risk, idx) => `
-                <div class="audit-item risk">
+                <div class="audit-item risk" onclick="jumpToRisk(${idx})" style="cursor: pointer;">
                     <div class="audit-item-header">
                         <span class="audit-item-title">${risk.title}</span>
                         <span class="audit-item-badge">${risk.level}</span>
@@ -1486,6 +1486,9 @@
                             <strong style="color: #27ae60;">💡 建议：</strong>${risk.suggestion}
                         </div>
                     ` : ''}
+                    <div style="margin-top: 0.5rem; color: #3498db; font-size: 0.85rem;">
+                        🔍 点击定位到相关条款
+                    </div>
                 </div>
             `).join('');
         }
@@ -1506,31 +1509,65 @@
             const lines = auditText.split('\n');
 
             let currentRisk = null;
+            let currentLevel = '中';
 
-            for (const line of lines) {
-                // 匹配风险等级行：风险等级：【高/中/低】- 【风险来��：...】- 涉及条款：...
-                const levelMatch = line.match(/风险等级【(高|中|低)】.*?涉及条款[：:]\s*([^\n]+)/);
-                if (levelMatch) {
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i].trim();
+
+                // 匹配风险等级标题：#### **【高风险】** 或 #### **【高】**
+                const levelTitleMatch = line.match(/^#{1,}\s*\*{0,2}\【?(高|中|低)风险?\】?\*{0,2}$/);
+                if (levelTitleMatch) {
+                    currentLevel = levelTitleMatch[1];
+                    continue;
+                }
+
+                // 匹配风险项：1. **风险来源：常识 | 涉及条款：`3.1` 服务期限...**
+                const riskItemMatch = line.match(/^\d+\.\s*\*{1,2}风险来源[：:]\s*([^|]+)\|\s*涉及条款[：:]\s*(.+?)\*{1,2}$/);
+                if (riskItemMatch) {
                     currentRisk = {
-                        level: levelMatch[1],
-                        title: `${levelMatch[1]}风险`,
-                        source: line.match(/【风险来源[：:]\s*([^】]+)/)?.[1] || '未知',
-                        clause: levelMatch[2].trim(),
+                        level: currentLevel,
+                        source: riskItemMatch[1].trim(),
+                        clause: riskItemMatch[2].trim()
+                            .replace(/\*\*/g, '') // 移除markdown加粗
+                            .replace(/`/g, ''),    // 移除代码标记
+                        title: `${currentLevel}风险`,
                         description: '',
                         suggestion: ''
                     };
                     risks.push(currentRisk);
-                } else if (currentRisk && line.trim()) {
-                    // 继续收集风险描述和建议
-                    if (line.includes('建议') || line.includes('修改')) {
-                        currentRisk.suggestion = line.trim();
-                    } else {
-                        currentRisk.description += (currentRisk.description ? ' ' : '') + line.trim();
+                    continue;
+                }
+
+                // 匹配风险描述：**风险描述：** ...
+                const descMatch = line.match(/\*{1,2}风险描述[：:]\*{1,2}\s*(.+)/);
+                if (descMatch && currentRisk) {
+                    currentRisk.description = descMatch[1].trim();
+                    // 继续读取后续行，直到遇到下一个标记
+                    let j = i + 1;
+                    while (j < lines.length && !lines[j].match(/^\*{1,2}(修改建议|风险描述|风险来源)[：:]/) && !lines[j].match(/^#{1,}/) && !lines[j].match(/^\d+\.\s*\*/)) {
+                        currentRisk.description += '\n' + lines[j].trim();
+                        j++;
                     }
+                    i = j - 1; // 调整索引
+                    continue;
+                }
+
+                // 匹配修改建议：**修改建议：** ...
+                const suggestMatch = line.match(/\*{1,2}修改建议[：:]\*{1,2}\s*(.+)/);
+                if (suggestMatch && currentRisk) {
+                    currentRisk.suggestion = suggestMatch[1].trim();
+                    // 继续读取后续行
+                    let j = i + 1;
+                    while (j < lines.length && !lines[j].match(/^\*{1,2}(修改建议|风险描述|风险来源)[：:]/) && !lines[j].match(/^#{1,}/) && !lines[j].match(/^\d+\.\s*\*/)) {
+                        currentRisk.suggestion += '\n' + lines[j].trim();
+                        j++;
+                    }
+                    i = j - 1; // 调整索引
+                    continue;
                 }
             }
 
-            // 如果没有解析到任何风险，尝试简单匹配
+            // 如果新格式解析失败，尝试旧格式
             if (risks.length === 0) {
                 for (const line of lines) {
                     const levelMatch = line.match(/风险等级【(高|中|低)】/);
@@ -1558,6 +1595,84 @@
             return '';
         }
 
+        // 跳转到指定风险项
+        function jumpToRisk(index) {
+            const risks = parseRisksFromAudit(state.auditResultText);
+            const risk = risks[index];
+            if (!risk || !risk.clause) {
+                alert('该风险项没有关联具体条款');
+                return;
+            }
+
+            const previewContainer = document.getElementById('documentPreview');
+            if (!previewContainer) {
+                alert('文档预览未加载');
+                return;
+            }
+
+            // 从条款中提取所有可能的条款号（如 "3.1", "4.6", "第一条" 等）
+            const clausePatterns = [
+                /[\d]+\.[\d]+/g,           // 3.1, 4.6
+                /第[一二三四五六七八九十百千]+[章节条款]/g,  // 第一条, 第二章
+                /[\d]+、/g,                // 1、2、3、
+                /[\d]+\.[\d]+\.[\d]+/g     // 1.1.1
+            ];
+
+            let searchTerms = [];
+            for (const pattern of clausePatterns) {
+                const matches = risk.clause.match(pattern);
+                if (matches) {
+                    searchTerms = searchTerms.concat(matches);
+                }
+            }
+
+            // 如果没有提取到条款号，尝试提取其他关键字
+            if (searchTerms.length === 0) {
+                // 提取中文关键词
+                const chineseKeywords = risk.clause.match(/[一-龥]{2,}/g);
+                if (chineseKeywords) {
+                    searchTerms = chineseKeywords.slice(0, 3); // 取前3个关键词
+                }
+            }
+
+            if (searchTerms.length === 0) {
+                alert(`无法从条款信息中提取搜索关键词\n\n涉及条款：${risk.clause}`);
+                return;
+            }
+
+            // 在预览中搜索第一个匹配的条款号
+            for (const searchTerm of searchTerms) {
+                const walker = document.createTreeWalker(
+                    previewContainer,
+                    NodeFilter.SHOW_TEXT,
+                    null
+                );
+
+                let currentNode;
+                while (currentNode = walker.nextNode()) {
+                    if (currentNode.textContent.includes(searchTerm)) {
+                        const parentElement = currentNode.parentElement;
+                        if (parentElement && previewContainer.contains(parentElement)) {
+                            // 找到了！
+                            parentElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            parentElement.classList.add('editing');
+                            setTimeout(() => parentElement.classList.remove('editing'), 3000);
+
+                            // 显示提示
+                            const toast = document.createElement('div');
+                            toast.style.cssText = 'position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #ff9800; color: white; padding: 12px 24px; border-radius: 8px; z-index: 9999; box-shadow: 0 4px 12px rgba(0,0,0,0.2);';
+                            toast.textContent = `已定位到条款"${searchTerm}"`;
+                            document.body.appendChild(toast);
+                            setTimeout(() => toast.remove(), 2000);
+                            return; // 成功定位，退出
+                        }
+                    }
+                }
+            }
+
+            alert(`在文档中未找到相关条款\n\n搜索了：${searchTerms.join('、')}\n\n请手动查看：${risk.clause}`);
+        }
+
         // 跳转到指定空白项
         function jumpToBlank(index) {
             const blank = state.blanks[index];
@@ -1571,8 +1686,59 @@
             } else if (loc.type === 'table') {
                 selector = `[data-row="${loc.row}"][data-col="${loc.col}"]`;
             } else if (loc.type === 'ai_detected') {
-                // AI检测的空白项，无法精确定位，显示提示
-                alert(`AI检测到的空白项：${blank.description}\n\n位置：${loc.position || '未知'}\n\n这是AI基于内容识别的空白项，无法精确定位到文档中的具体位置。请根据描述手动检查和填写。`);
+                // AI检测的空白项，尝试通过文本搜索定位
+                const previewContainer = document.getElementById('documentPreview');
+                if (!previewContainer) {
+                    alert('文档预览未加载');
+                    return;
+                }
+
+                // 从描述中提取关键字（冒号前面的部分）
+                const keywordMatch = blank.description.match(/^([^：:]+)[：:]/);
+                const keyword = keywordMatch ? keywordMatch[1].trim() : blank.description.split(' ')[0];
+
+                if (!keyword) {
+                    alert(`AI检测到的空白项：${blank.description}\n\n位置：${loc.position || '未知'}\n\n无法提取关键字进行搜索，请手动检查。`);
+                    return;
+                }
+
+                // 在预览中搜索关键字
+                const walker = document.createTreeWalker(
+                    previewContainer,
+                    NodeFilter.SHOW_TEXT,
+                    null
+                );
+
+                let foundNode = null;
+                let currentNode;
+
+                while (currentNode = walker.nextNode()) {
+                    if (currentNode.textContent.includes(keyword)) {
+                        // 找到包含关键字的文本节点
+                        const parentElement = currentNode.parentElement;
+                        if (parentElement && previewContainer.contains(parentElement)) {
+                            foundNode = parentElement;
+                            break;
+                        }
+                    }
+                }
+
+                if (foundNode) {
+                    // 滚动到找到的元素
+                    foundNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    // 高亮显示
+                    foundNode.classList.add('editing');
+                    setTimeout(() => foundNode.classList.remove('editing'), 3000);
+
+                    // 显示提示
+                    const toast = document.createElement('div');
+                    toast.style.cssText = 'position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #4CAF50; color: white; padding: 12px 24px; border-radius: 8px; z-index: 9999; box-shadow: 0 4px 12px rgba(0,0,0,0.2);';
+                    toast.textContent = `已定位到"${keyword}"附近`;
+                    document.body.appendChild(toast);
+                    setTimeout(() => toast.remove(), 2000);
+                } else {
+                    alert(`AI检测到的空白项：${blank.description}\n\n在文档中未找到"${keyword}"，请手动检查。`);
+                }
                 return;
             }
 
