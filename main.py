@@ -3,7 +3,8 @@ import time
 import os
 import asyncio
 import uuid
-from fastapi import FastAPI, File, UploadFile, HTTPException, Form
+import concurrent.futures
+from fastapi import FastAPI, File, UploadFile, HTTPException, Form, BackgroundTasks
 from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
@@ -144,7 +145,7 @@ async def create_category(name: str = Form(...)):
 @app.post("/api/validate-template")
 async def validate_template(
     file: UploadFile = File(...),
-    template_path: Optional[str] = None
+    template_path: Optional[str] = Form(None)
 ):
     """校验上传文档是否与模板匹配"""
     print(f"[API] 校验模板: {template_path}, 文件: {file.filename}")
@@ -172,7 +173,7 @@ async def validate_template(
 @app.post("/api/audit")
 async def audit_contract_new(
     file: UploadFile = File(...),
-    template_path: Optional[str] = None
+    template_path: Optional[str] = Form(None)
 ):
     """
     新的审核接口 - 支持空白检测、分段审核、位置标记
@@ -218,9 +219,25 @@ async def audit_contract_new(
             chunks = smart_split_contract_with_tables(content, file.filename)
             contract_type = "保安服务合同" if "保安" in file.filename else "物业服务合同" if "物业" in file.filename else ""
             blank_results = detect_blanks_for_chunks(chunks, contract_type)
-            result["blanks"] = blank_results["all"]
+
+            # 转换为前端期望的格式
+            formatted_blanks = []
+            for blank in blank_results.get('all', []):
+                formatted_blank = {
+                    'description': f"{blank.get('field', '未知字段')} - {blank.get('reason', '')}",
+                    'location': {
+                        'type': 'ai_detected',
+                        'text': blank.get('current', ''),
+                        'position': blank.get('position', ''),
+                        'confidence': blank.get('confidence', '中'),
+                        'chunk_title': blank.get('chunk_title', '')
+                    }
+                }
+                formatted_blanks.append(formatted_blank)
+
+            result["blanks"] = formatted_blanks
             result["blank_summary"] = {
-                "total": blank_results["total"],
+                "total": len(formatted_blanks),
                 "by_chunk": {k: len(v) for k, v in blank_results["by_chunk"].items()}
             }
         except Exception as e:
@@ -341,7 +358,7 @@ async def download_document(session_id: str):
 @app.post("/api/audit/stream")
 async def audit_contract_stream(
     file: UploadFile = File(...),
-    template_path: Optional[str] = None
+    template_path: Optional[str] = Form(None)
 ):
     """
     流式审核接口 - 返回JSON格式的进度更新
@@ -378,13 +395,17 @@ async def audit_contract_stream(
                     validation = validator.validate(template_content, content, filename)
 
                     if validation.get("valid"):
-                        yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'message': validation.get('message', '模板校验通过')})}\n\n"
+                        yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'skipped': False, 'message': validation.get('message', '模板校验通过'), 'similarity': validation.get('similarity', 0)})}\n\n"
                     else:
                         yield f"data: {json.dumps({'type': 'template_validation', 'valid': False, 'message': validation.get('message', '模板不匹配')})}\n\n"
                         yield f"data: {json.dumps({'type': 'error', 'message': '模板校验失败，请使用正确的模板'})}\n\n"
                         return
                 except Exception as e:
                     yield f"data: {json.dumps({'type': 'progress', 'step': 'template_validation', 'message': f'模板校验出错: {str(e)}'})}\n\n"
+            else:
+                # 没有选择模板或无法编辑，跳过模板校验
+                yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'skipped': True, 'message': '未选择模板，跳过校验'})}\n\n"
+                await asyncio.sleep(0.1)
 
             # 2. 空白检测（已移除 - 现在由 audit_contract_chunked_stream 中的AI判空处理）
             # 注：旧的空白检测使用正则表达式，新的AI判空更准确且已集成到分拆审核中
@@ -397,6 +418,10 @@ async def audit_contract_stream(
             if not contract_text or len(contract_text.strip()) < 20:
                 yield f"data: {json.dumps({'type': 'error', 'message': '文件内容过少或无法解析'})}\n\n"
                 return
+
+            # 发送文本提取完成消息
+            yield f"data: {json.dumps({'type': 'extract_text_complete', 'message': f'文本提取完成，共 {len(contract_text)} 字符'})}\n\n"
+            await asyncio.sleep(0.1)
 
             # 4. 规则审核
             yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': '正在执行规则审核...'})}\n\n"
@@ -432,26 +457,64 @@ async def audit_contract_stream(
             yield f"data: {json.dumps({'type': 'split_complete', 'total_chunks': total_chunks, 'message': f'已将合同切分为 {total_chunks} 个片段'})}\n\n"
             await asyncio.sleep(0.1)
 
-            # 发送AI判空结果
-            yield f"data: {json.dumps({'type': 'ai_blank_detection', 'blanks': blank_results['all'], 'by_chunk': blank_results['by_chunk'], 'total': blank_results['total']})}\n\n"
+            # 转换AI判空结果为前端期望的格式
+            formatted_blanks = []
+            for blank in blank_results.get('all', []):
+                formatted_blank = {
+                    'description': f"{blank.get('field', '未知字段')} - {blank.get('reason', '')}",
+                    'location': {
+                        'type': 'ai_detected',  # 标记为AI检测
+                        'text': blank.get('current', ''),
+                        'position': blank.get('position', ''),
+                        'confidence': blank.get('confidence', '中'),
+                        'chunk_title': blank.get('chunk_title', '')
+                    }
+                }
+                formatted_blanks.append(formatted_blank)
+
+            # 发送AI判空结果（使用前端期望的格式）
+            yield f"data: {json.dumps({'type': 'blank_detection', 'blanks': formatted_blanks, 'count': len(formatted_blanks)})}\n\n"
             await asyncio.sleep(0.1)
 
-            # 6. 逐个审核片段
-            chunk_results = []
-            for i, chunk in enumerate(chunks):
-                chunk_title = chunk.get("title", f"片段{i+1}") if isinstance(chunk, dict) else f"片段{i+1}"
-                yield f"data: {json.dumps({'type': 'progress', 'step': 'audit_chunk', 'chunk_index': i, 'total_chunks': total_chunks, 'chunk_title': chunk_title, 'message': f'正在审核: {chunk_title}'})}\n\n"
-                await asyncio.sleep(0.1)
+            # 6. 并发审核片段
+            chunk_results = [None] * total_chunks  # 预分配结果数组
 
-                # 构建提示词
-                from audit_engine import build_audit_prompt, call_deepseek_api
+            yield f"data: {json.dumps({'type': 'progress', 'step': 'audit_chunk', 'message': f'正在并发审核 {total_chunks} 个片段...'})}\n\n"
+            await asyncio.sleep(0.1)
+
+            from audit_engine import build_audit_prompt, call_deepseek_api
+
+            def audit_chunk_with_index(chunk_info):
+                """审核单个片段，返回 (index, result)"""
+                index, chunk = chunk_info
+                chunk_title = chunk.get("title", f"片段{index+1}") if isinstance(chunk, dict) else f"片段{index+1}"
                 chunk_content = chunk["content"] if isinstance(chunk, dict) else chunk
                 prompt = build_audit_prompt(chunk_content)
                 result = call_deepseek_api(prompt)
-                chunk_results.append(result)
+                return index, result, chunk_title
 
-                yield f"data: {json.dumps({'type': 'chunk_complete', 'chunk_index': i, 'total_chunks': total_chunks, 'chunk_title': chunk_title, 'message': f'{chunk_title} 审核完成'})}\n\n"
-                await asyncio.sleep(0.1)
+            # 使用线程池并发审核（最多4个并发）
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(total_chunks, 4)) as executor:
+                # 提交所有任务
+                futures = {
+                    executor.submit(audit_chunk_with_index, (i, chunk)): i
+                    for i, chunk in enumerate(chunks)
+                }
+
+                # 收集完成的结果
+                completed_count = 0
+                for future in concurrent.futures.as_completed(futures):
+                    try:
+                        index, result, chunk_title = future.result()
+                        chunk_results[index] = result  # 按原始顺序存储
+                        completed_count += 1
+
+                        # 发送进度更新
+                        yield f"data: {json.dumps({'type': 'chunk_complete', 'chunk_index': index, 'total_chunks': total_chunks, 'chunk_title': chunk_title, 'message': f'{chunk_title} 审核完成 ({completed_count}/{total_chunks})'})}\n\n"
+                    except Exception as e:
+                        # 单个片段失败不影响其他片段
+                        print(f"[API] 片段审核出错: {e}")
+                        completed_count += 1
 
             # 7. 汇总结果
             if total_chunks > 1:

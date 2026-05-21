@@ -1121,7 +1121,13 @@
 
                 case 'template_validation':
                     if (data.valid) {
-                        updateProgressStatus('template_validation', 'completed', '校验通过');
+                        if (data.skipped) {
+                            updateProgressStatus('template_validation', 'completed', '跳过 - ' + data.message);
+                        } else {
+                            // 显示详细的校验结果
+                            const similarity = data.similarity !== undefined ? (data.similarity * 100).toFixed(1) + '%' : '未知';
+                            updateProgressStatus('template_validation', 'completed', `✅ ${data.message} (相似度: ${similarity})`);
+                        }
                         updateProgressStatus('blank_detection', 'active', '正在检测空白项...');
                     } else {
                         updateProgressStatus('template_validation', 'error', data.message);
@@ -1133,12 +1139,15 @@
 
                 case 'blank_detection':
                     updateProgressStatus('blank_detection', 'completed', `发现 ${data.count} 个空白项`);
-                    updateProgressStatus('extract_text', 'active', '正在提取文本...');
                     state.blanks = data.blanks || [];
                     break;
 
+                case 'extract_text_complete':
+                    updateProgressStatus('extract_text', 'completed', data.message || '文本提取完成');
+                    updateProgressStatus('rule_audit', 'active', '正在执行规则审核...');
+                    break;
+
                 case 'rule_audit':
-                    updateProgressStatus('extract_text', 'completed', '文本提取完成');
                     updateProgressStatus('rule_audit', 'completed', `发现 ${data.count} 个规则问题`);
                     updateProgressStatus('split_text', 'active', '正在智能切分...');
                     break;
@@ -1154,9 +1163,12 @@
                     break;
 
                 case 'chunk_complete':
-                    updateProgressStatus('audit_chunk', 'active', `第 ${data.chunk_index + 1}/${data.total_chunks} 片段完成`);
-                    if (data.chunk_index + 1 >= data.total_chunks) {
-                        updateProgressStatus('audit_chunk', 'completed', '所有片段审核完成');
+                    // 并发模式下显示具体片段完成情况
+                    updateProgressStatus('audit_chunk', 'active', data.message || `${data.chunk_title} 完成`);
+                    // 检查是否所有片��都完成了（通过 message 中的计数判断）
+                    const match = data.message?.match(/\((\d+)\/(\d+)\)/);
+                    if (match && parseInt(match[1]) >= parseInt(match[2])) {
+                        updateProgressStatus('audit_chunk', 'completed', `所有 ${data.total_chunks} 个片段审核完成`);
                         updateProgressStatus('summary', 'active', '正在生成汇总报告...');
                     }
                     break;
@@ -1463,7 +1475,12 @@
                         <span class="audit-item-title">${risk.title}</span>
                         <span class="audit-item-badge">${risk.level}</span>
                     </div>
-                    <p class="audit-item-description">${risk.description}</p>
+                    ${risk.clause ? `
+                        <div style="margin: 0.5rem 0; padding: 0.5rem; background: #fff3e0; border-left: 3px solid #ff9800; border-radius: 4px;">
+                            <strong style="color: #f57c00;">📌 涉及条款：</strong><span style="color: #666;">${risk.clause}</span>
+                        </div>
+                    ` : ''}
+                    <p class="audit-item-description">${risk.description || risk.clause || '请查看详细描述'}</p>
                     ${risk.suggestion ? `
                         <div style="margin-top: 0.5rem; padding: 0.5rem; background: #e8f5e9; border-radius: 4px;">
                             <strong style="color: #27ae60;">💡 建议：</strong>${risk.suggestion}
@@ -1488,15 +1505,45 @@
             const risks = [];
             const lines = auditText.split('\n');
 
+            let currentRisk = null;
+
             for (const line of lines) {
-                const levelMatch = line.match(/风险等级【(高|中|低)】/);
+                // 匹配风险等级行：风险等级：【高/中/低】- 【风险来��：...】- 涉及条款：...
+                const levelMatch = line.match(/风险等级【(高|中|低)】.*?涉及条款[：:]\s*([^\n]+)/);
                 if (levelMatch) {
-                    risks.push({
+                    currentRisk = {
                         level: levelMatch[1],
                         title: `${levelMatch[1]}风险`,
-                        description: line.substring(line.indexOf('】') + 1).trim() || '请查看详细描述',
-                        suggestion: '建议修改相关条款以降低风险'
-                    });
+                        source: line.match(/【风险来源[：:]\s*([^】]+)/)?.[1] || '未知',
+                        clause: levelMatch[2].trim(),
+                        description: '',
+                        suggestion: ''
+                    };
+                    risks.push(currentRisk);
+                } else if (currentRisk && line.trim()) {
+                    // 继续收集风险描述和建议
+                    if (line.includes('建议') || line.includes('修改')) {
+                        currentRisk.suggestion = line.trim();
+                    } else {
+                        currentRisk.description += (currentRisk.description ? ' ' : '') + line.trim();
+                    }
+                }
+            }
+
+            // 如果没有解析到任何风险，尝试简单匹配
+            if (risks.length === 0) {
+                for (const line of lines) {
+                    const levelMatch = line.match(/风险等级【(高|中|低)】/);
+                    if (levelMatch) {
+                        risks.push({
+                            level: levelMatch[1],
+                            title: `${levelMatch[1]}风险`,
+                            source: '未知',
+                            clause: '请查看审核详情',
+                            description: line.substring(line.indexOf('】') + 1).trim() || '请查看详细描述',
+                            suggestion: '建议修改相关条款以降低风险'
+                        });
+                    }
                 }
             }
 
@@ -1523,6 +1570,10 @@
                 selector = `[data-index="${loc.paragraph_index}"]`;
             } else if (loc.type === 'table') {
                 selector = `[data-row="${loc.row}"][data-col="${loc.col}"]`;
+            } else if (loc.type === 'ai_detected') {
+                // AI检测的空白项，无法精确定位，显示提示
+                alert(`AI检测到的空白项：${blank.description}\n\n位置：${loc.position || '未知'}\n\n这是AI基于内容识别的空白项，无法精确定位到文档中的具体位置。请根据描述手动检查和填写。`);
+                return;
             }
 
             if (selector) {
@@ -1532,6 +1583,8 @@
                     el.classList.add('editing');
                     setTimeout(() => el.classList.remove('editing'), 2000);
                     el.focus();
+                } else {
+                    alert(`无法找到对应的文档位置：${selector}`);
                 }
             }
         }
