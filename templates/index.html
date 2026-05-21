@@ -1592,6 +1592,7 @@
             if (!location) return '';
             if (location.type === 'paragraph') return `第${location.paragraph_index + 1}段`;
             if (location.type === 'table') return `表格第${location.row + 1}行第${location.col + 1}列`;
+            if (location.type === 'ai_detected') return location.position || 'AI检测';
             return '';
         }
 
@@ -1686,18 +1687,21 @@
             } else if (loc.type === 'table') {
                 selector = `[data-row="${loc.row}"][data-col="${loc.col}"]`;
             } else if (loc.type === 'ai_detected') {
-                // AI检测的空白项，尝试通过文本搜索定位
+                // AI检测的空白项，优先使用 field 字段作为关键字
                 const previewContainer = document.getElementById('documentPreview');
                 if (!previewContainer) {
                     alert('文档预览未加载');
                     return;
                 }
 
-                // 从描述中提取关键字（冒号前面的部分）
-                const keywordMatch = blank.description.match(/^([^：:]+)[：:]/);
-                const keyword = keywordMatch ? keywordMatch[1].trim() : blank.description.split(' ')[0];
-
+                // 优先使用 location.field，其次从描述中提取
+                let keyword = loc.field || '';
                 if (!keyword) {
+                    const keywordMatch = blank.description.match(/^([^：:（]+)[：:（]/);
+                    keyword = keywordMatch ? keywordMatch[1].trim() : blank.description.split(/[：:（]/)[0];
+                }
+
+                if (!keyword || keyword === '未知字段') {
                     alert(`AI检测到的空白项：${blank.description}\n\n位置：${loc.position || '未知'}\n\n无法提取关键字进行搜索，请手动检查。`);
                     return;
                 }
@@ -1714,7 +1718,6 @@
 
                 while (currentNode = walker.nextNode()) {
                     if (currentNode.textContent.includes(keyword)) {
-                        // 找到包含关键字的文本节点
                         const parentElement = currentNode.parentElement;
                         if (parentElement && previewContainer.contains(parentElement)) {
                             foundNode = parentElement;
@@ -1724,13 +1727,10 @@
                 }
 
                 if (foundNode) {
-                    // 滚动到找到的元素
                     foundNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    // 高亮显示
                     foundNode.classList.add('editing');
                     setTimeout(() => foundNode.classList.remove('editing'), 3000);
 
-                    // 显示提示
                     const toast = document.createElement('div');
                     toast.style.cssText = 'position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #4CAF50; color: white; padding: 12px 24px; border-radius: 8px; z-index: 9999; box-shadow: 0 4px 12px rgba(0,0,0,0.2);';
                     toast.textContent = `已定位到"${keyword}"附近`;

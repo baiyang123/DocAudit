@@ -484,14 +484,28 @@ async def audit_contract_stream(
             # 转换为前端期望的格式
             formatted_blanks = []
             for blank in detected_blanks:
+                # 构建描述文本，格式：字段名: 原因（位置）
+                # 这样前端关键字提取能准确获取��段名
+                field = blank.get('field', '未知字段')
+                reason = blank.get('reason', '')
+                position = blank.get('position', '')
+
+                desc_parts = [field]
+                if reason:
+                    desc_parts.append(f": {reason}")
+                if position:
+                    desc_parts.append(f"（{position}）")
+                description = "".join(desc_parts)
+
                 formatted_blank = {
-                    'description': f"{blank.get('field', '未知字段')}",
+                    'description': description,
                     'location': {
-                        'type': 'rule_detected',  # 标记为规则检测
+                        'type': 'ai_detected',
                         'text': blank.get('current', ''),
                         'position': blank.get('position', ''),
                         'confidence': blank.get('confidence', '中'),
-                        'source': blank.get('source', 'rule')
+                        'source': blank.get('source', 'ai'),
+                        'field': field  # 添加字段名，便于前端使用
                     }
                 }
                 formatted_blanks.append(formatted_blank)
@@ -519,6 +533,9 @@ async def audit_contract_stream(
             yield f"data: {json.dumps({'type': 'progress', 'step': 'audit_chunk', 'message': f'正在并发审核 {total_chunks} 个片段...'})}\n\n"
             await asyncio.sleep(0.1)
 
+            import time
+            start_time = time.time()
+
             from audit_engine import build_audit_prompt, call_deepseek_api
 
             def audit_chunk_with_index(chunk_info):
@@ -526,17 +543,25 @@ async def audit_contract_stream(
                 index, chunk = chunk_info
                 chunk_title = chunk.get("title", f"片段{index+1}") if isinstance(chunk, dict) else f"片段{index+1}"
                 chunk_content = chunk["content"] if isinstance(chunk, dict) else chunk
+                print(f"[并发审核] 片段 {index+1} 开始 - 线程: {threading.current_thread().name}")
+                chunk_start = time.time()
                 prompt = build_audit_prompt(chunk_content)
                 result = call_deepseek_api(prompt)
+                chunk_elapsed = time.time() - chunk_start
+                print(f"[并发审核] 片段 {index+1} 完成 - 耗时: {chunk_elapsed:.2f}秒")
                 return index, result, chunk_title
 
             # 使用线程池并发审核（最多4个并发）
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(total_chunks, 4)) as executor:
+            max_workers = min(total_chunks, 4)
+            print(f"[并发审核] 启动 {max_workers} 个工作线程，共 {total_chunks} 个任务")
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="audit") as executor:
                 # 提交所有任务
                 futures = {
                     executor.submit(audit_chunk_with_index, (i, chunk)): i
                     for i, chunk in enumerate(chunks)
                 }
+                print(f"[并发审核] 已提交 {len(futures)} 个任务")
 
                 # 收集完成的结果
                 for future in concurrent.futures.as_completed(futures):
@@ -546,6 +571,9 @@ async def audit_contract_stream(
                     except Exception as e:
                         # 单个片段失败不影响其他片段
                         print(f"[API] 片段审核出错: {e}")
+
+            total_elapsed = time.time() - start_time
+            print(f"[并发审核] 所有片段完成 - 总耗时: {total_elapsed:.2f}秒")
 
             # 发送全部完成消息
             yield f"data: {json.dumps({'type': 'chunks_all_complete', 'total_chunks': total_chunks, 'message': f'✅ 所有 {total_chunks} 个片段审核完成！'})}\n\n"
