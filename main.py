@@ -270,7 +270,9 @@ async def audit_contract_new(
             result["blanks"] = formatted_blanks
             result["blank_summary"] = {
                 "total": len(formatted_blanks),
-                "by_source": {}
+                "high": blank_detection_result.get("summary", {}).get("high", 0),
+                "medium": blank_detection_result.get("summary", {}).get("medium", 0),
+                "low": blank_detection_result.get("summary", {}).get("low", 0)
             }
         except Exception as e:
             print(f"[API] 空白检测出错: {e}")
@@ -413,6 +415,72 @@ async def download_document(session_id: str):
     )
 
 
+@app.post("/api/blank/v4/detect")
+async def detect_blanks_v4(
+    file: UploadFile = File(...),
+    contract_type: Optional[str] = Form(None)
+):
+    """
+    V4 空白项检测接口 - 规则 + AI 混合检测
+    返回按置信度分类的空白项
+    """
+    import json
+    from document_parser import extract_contract_text
+
+    print(f"\n[API] V4空白项检测：{file.filename}, 类型: {contract_type}")
+
+    content = await file.read()
+    filename = file.filename
+
+    # 推断合同类型
+    if not contract_type:
+        if "保安" in filename:
+            contract_type = "保安服务合同"
+        elif "物业" in filename:
+            contract_type = "物业服务合同"
+        elif "租赁" in filename:
+            contract_type = "租赁合同"
+        elif "采购" in filename:
+            contract_type = "采购合同"
+        else:
+            contract_type = ""
+
+    try:
+        result = blank_detector_v4.detect(content, filename, contract_type)
+
+        # 格式化输出
+        formatted_result = {
+            "total": result["total"],
+            "summary": {
+                "high": len(result["high_confidence"]),
+                "medium": len(result["medium_confidence"]),
+                "low": len(result["low_confidence"])
+            },
+            "blanks": []
+        }
+
+        # 合并所有空白项，并添加置信度标签
+        for blank in result.get("all", []):
+            formatted_result["blanks"].append({
+                "field": blank.get("field", "未知字段"),
+                "position": blank.get("position", ""),
+                "current": blank.get("current", ""),
+                "context": blank.get("context", ""),
+                "confidence": blank.get("confidence_label", "中"),
+                "need_review": blank.get("need_review", False),
+                "rule": blank.get("rule", ""),
+                "chunk_title": blank.get("chunk_title", "")
+            })
+
+        return formatted_result
+
+    except Exception as e:
+        print(f"[API] V4空白项检测出错: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"空白项检测失败: {str(e)}")
+
+
 @app.post("/api/audit/stream")
 async def audit_contract_stream(
     file: UploadFile = File(...),
@@ -511,8 +579,6 @@ async def audit_contract_stream(
             # 转换为前端期望的格式
             formatted_blanks = []
             for blank in detected_blanks:
-                # 构建描述文本，格式：字段名: 原因（位置）
-                # 这样前端关键字提取能准确获取��段名
                 field = blank.get('field', '未知字段')
                 reason = blank.get('reason', '')
                 position = blank.get('position', '')
@@ -532,10 +598,11 @@ async def audit_contract_stream(
                         'position': blank.get('position', ''),
                         'confidence': blank.get('confidence', '中'),
                         'source': blank.get('source', 'ai'),
-                        'field': field  # 添加字段名，便于前端使用
+                        'field': field
                     }
                 }
                 formatted_blanks.append(formatted_blank)
+
 
             # 发送空白检测结果
             yield f"data: {json.dumps({'type': 'blank_detection', 'blanks': formatted_blanks, 'count': len(formatted_blanks)})}\n\n"
@@ -550,17 +617,8 @@ async def audit_contract_stream(
             await asyncio.sleep(0.1)
 
 
-            # 发送AI判空结果（使用前端期望的格式）
-            yield f"data: {json.dumps({'type': 'blank_detection', 'blanks': formatted_blanks, 'count': len(formatted_blanks)})}\n\n"
-            await asyncio.sleep(0.1)
-
             # 6. 并发审核片段
             chunk_results = [None] * total_chunks  # 预分配结果数组
-
-            yield f"data: {json.dumps({'type': 'progress', 'step': 'audit_chunk', 'message': f'正在并发审核 {total_chunks} 个片段...'})}\n\n"
-            await asyncio.sleep(0.1)
-
-            import time
             start_time = time.time()
 
             from audit_engine import build_audit_prompt, call_deepseek_api
