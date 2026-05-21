@@ -721,7 +721,8 @@
         <div class="main-content" id="step1">
             <div class="card">
                 <h2>选择合同模板</h2>
-                <p>请选择对应的合同模板，系统将校验上传的合同是否使用了正确的模板</p>
+                <p>请选择对应的合同模板，系统将校验上传的合同是否使用了正确的模板。</p>
+                <p style="color: #666; font-size: 0.9rem;">💡 如果您不需要模板校验，可以直接<a href="#" onclick="skipTemplateSelection(); return false;" style="color: #3498db;">跳过此步骤上传合同</a>。</p>
 
                 <div id="templateSelectArea" class="hidden">
                     <div class="template-select-area">
@@ -951,13 +952,17 @@
             goToStep(2);
         }
 
+        // 跳过模板选择
+        function skipTemplateSelection() {
+            state.selectedTemplate = null;
+            document.getElementById('selectedTemplateName').textContent = '未选择（跳过模板校验）';
+            goToStep(2);
+        }
+
         // 跳转到指定步骤
         function goToStep(stepNum) {
-            // 不允许跳转到未完成的步骤
-            if (stepNum > 1 && !state.selectedTemplate) {
-                alert('请先选择模板');
-                return;
-            }
+            // 允许不选模板直接上传合同（跳过模板校验）
+            // 不再强制要求选择模板
             if (stepNum > 2 && !state.uploadedFile) {
                 alert('请先上传合同');
                 return;
