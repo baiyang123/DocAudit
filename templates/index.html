@@ -1499,7 +1499,34 @@
             if (!container) return;
 
             const auditText = state.auditResultText || '';
-            container.innerHTML = `<div class="summary-content" style="white-space: pre-wrap; line-height: 1.8;">${auditText.replace(/\n/g, '<br>')}</div>`;
+
+            // 提取"总体审核意见"部分
+            const summaryMatch = auditText.match(/# 总体审核意见\s*\n([\s\S]+)$/);
+            const summaryMatch2 = auditText.match(/## 二、总体审核意见\s*\n([\s\S]+)$/);
+            const summaryMatch3 = auditText.match(/总体审核意见\s*\n([\s\S]+)$/);
+
+            let summaryText = '';
+            if (summaryMatch) {
+                summaryText = summaryMatch[1].trim();
+            } else if (summaryMatch2) {
+                summaryText = summaryMatch2[1].trim();
+            } else if (summaryMatch3) {
+                summaryText = summaryMatch3[1].trim();
+            } else {
+                // 如果没有找到总体意见部分，尝试从文本末尾提取
+                const parts = auditText.split(/# 风险审核|## 一、风险审核明细/);
+                if (parts.length > 1) {
+                    summaryText = parts[parts.length - 1].trim();
+                } else {
+                    summaryText = auditText;
+                }
+            }
+
+            if (!summaryText) {
+                summaryText = '暂无总体审核意见';
+            }
+
+            container.innerHTML = `<div class="summary-content" style="white-space: pre-wrap; line-height: 1.8;">${summaryText.replace(/\n/g, '<br>')}</div>`;
         }
 
         // 解析审核结果中的风险项
@@ -1509,28 +1536,36 @@
             const lines = auditText.split('\n');
 
             let currentRisk = null;
-            let currentLevel = '中';
+            let inSummarySection = false;  // 标记是否进入总体意见部分
+            let currentLevel = '中';  // 默认中等风险
 
             for (let i = 0; i < lines.length; i++) {
                 const line = lines[i].trim();
 
-                // 匹配风险等级标题：#### **【高风险】** 或 #### **【高】**
-                const levelTitleMatch = line.match(/^#{1,}\s*\*{0,2}\【?(高|中|低)风险?\】?\*{0,2}$/);
-                if (levelTitleMatch) {
-                    currentLevel = levelTitleMatch[1];
-                    continue;
+                // 检查是否进入总体意见部分
+                if (line.match(/# 总体审核意见|## 二、总体审核意见|总体审核意见/)) {
+                    inSummarySection = true;
+                    break;
                 }
 
-                // 匹配风险项：1. **风险来源：常识 | 涉及条款：`3.1` 服务期限...**
-                const riskItemMatch = line.match(/^\d+\.\s*\*{1,2}风险来源[：:]\s*([^|]+)\|\s*涉及条款[：:]\s*(.+?)\*{1,2}$/);
+                if (inSummarySection) break;
+
+                // 匹配风险项：1. **风险来源：【高】常识 | 涉及条款：`条款内容`**
+                const riskItemMatch = line.match(/^\d+\.\s*\*{1,2}风险来源[：:]\s*(.+?)\|\s*涉及条款[：:]\s*(.+?)\*{1,2}$/);
                 if (riskItemMatch) {
+                    // 从风险来源中提取风险等级
+                    const sourceText = riskItemMatch[1].trim();
+                    const levelMatch = sourceText.match(/【(高|中|低)】/);
+                    const level = levelMatch ? levelMatch[1] : '中';
+                    const sourceWithoutLevel = sourceText.replace(/【高|中|低】/g, '').trim();
+
                     currentRisk = {
-                        level: currentLevel,
-                        source: riskItemMatch[1].trim(),
+                        level: level,
+                        source: sourceWithoutLevel,
                         clause: riskItemMatch[2].trim()
                             .replace(/\*\*/g, '') // 移除markdown加粗
                             .replace(/`/g, ''),    // 移除代码标记
-                        title: `${currentLevel}风险`,
+                        title: `${level}风险`,
                         description: '',
                         suggestion: ''
                     };

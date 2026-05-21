@@ -4,6 +4,7 @@ import os
 import asyncio
 import uuid
 import concurrent.futures
+import threading
 from fastapi import FastAPI, File, UploadFile, HTTPException, Form, BackgroundTasks
 from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -571,6 +572,10 @@ async def audit_contract_stream(
                     except Exception as e:
                         # 单个片段失败不影响其他片段
                         print(f"[API] 片段审核出错: {e}")
+                        import traceback
+                        traceback.print_exc()
+                        # 设置一个默认的错误结果
+                        chunk_results[index] = f"片段{index+1}审核失败: {str(e)}"
 
             total_elapsed = time.time() - start_time
             print(f"[并发审核] 所有片段完成 - 总耗时: {total_elapsed:.2f}秒")
