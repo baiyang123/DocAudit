@@ -84,14 +84,46 @@ async def upload_file_stream(file: UploadFile = File(...)):
     return StreamingResponse(generate_stream(content, file.filename), media_type="text/html")
 
 async def generate_chunked_stream(file_content: bytes, filename: str):
-    try:
-        for chunk in audit_contract_chunked_stream(file_content, filename):
-            yield chunk
-            await asyncio.sleep(0)
-    except HTTPException as e:
-        yield f"<span style='color: red;'>错误：{e.detail}</span>"
-    except Exception as e:
-        yield f"<span style='color: red;'>未知错误：{str(e)}</span>"
+    """在后台线程中运行同步生成器，避免阻塞事件循环"""
+    import queue
+    import threading
+
+    result_queue = queue.Queue()
+
+    def run_sync_generator():
+        """在后台线��中运行同步生成器"""
+        try:
+            for chunk in audit_contract_chunked_stream(file_content, filename):
+                result_queue.put(("data", chunk))
+            result_queue.put(("done", None))
+        except HTTPException as e:
+            result_queue.put(("error", f"<span style='color: red;'>错误：{e.detail}</span>"))
+        except Exception as e:
+            result_queue.put(("error", f"<span style='color: red;'>未知错误：{str(e)}</span>"))
+
+    # 启动后台线程
+    thread = threading.Thread(target=run_sync_generator, daemon=True)
+    thread.start()
+
+    # 异步读取队列中的数据
+    while True:
+        try:
+            # 使用短暂的超时，定期让出控制权
+            msg_type, data = result_queue.get(timeout=0.1)
+            if msg_type == "data":
+                yield data
+            elif msg_type == "done":
+                break
+            elif msg_type == "error":
+                yield data
+                break
+        except queue.Empty:
+            # 队列为空，让出控制权，让其他协程运行
+            await asyncio.sleep(0.05)
+            continue
+
+    # 等待线程结束
+    thread.join(timeout=2)
 
 @app.post("/upload/chunked")
 async def upload_file_chunked(file: UploadFile = File(...)):
@@ -507,19 +539,16 @@ async def audit_contract_stream(
                 }
 
                 # 收集完成的结果
-                completed_count = 0
                 for future in concurrent.futures.as_completed(futures):
                     try:
                         index, result, chunk_title = future.result()
                         chunk_results[index] = result  # 按原始顺序存储
-                        completed_count += 1
-
-                        # 发送进度更新
-                        yield f"data: {json.dumps({'type': 'chunk_complete', 'chunk_index': index, 'total_chunks': total_chunks, 'chunk_title': chunk_title, 'message': f'{chunk_title} 审核完成 ({completed_count}/{total_chunks})'})}\n\n"
                     except Exception as e:
                         # 单个片段失败不影响其他片段
                         print(f"[API] 片段审核出错: {e}")
-                        completed_count += 1
+
+            # 发送全部完成消息
+            yield f"data: {json.dumps({'type': 'chunks_all_complete', 'total_chunks': total_chunks, 'message': f'✅ 所有 {total_chunks} 个片段审核完成！'})}\n\n"
 
             # 7. 汇总结果
             if total_chunks > 1:

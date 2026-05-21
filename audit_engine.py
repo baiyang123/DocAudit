@@ -10,16 +10,17 @@ USE_MOCK = False
 
 # ==================== AI 判空配置 ====================
 
-def detect_blanks_with_ai(chunk: dict, contract_type: str = "") -> list:
+def detect_blanks_with_ai_first_layer(chunk: dict, contract_type: str = "") -> list:
     """
-    使用 AI 检测片段中的空白项
+    第一层AI：扫描片段，找出所有可能的空白项（候选��）
+    宁可多找，不要漏掉
 
     Args:
         chunk: 片段信息 {"title": "...", "content": "...", "type": "section/table"}
-        contract_type: 合同类型，如"物业服务合同"、"保安服务合同"
+        contract_type: 合同类型
 
     Returns:
-        空白项列表 [{"field": "字段名", "position": "位置", "current": "当前值", "reason": "原因"}]
+        候选空白项列表
     """
     if not DEEPSEEK_API_KEY:
         print("[AI判空] API Key 未配置，跳过")
@@ -1215,10 +1216,10 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
     chunks = smart_split_contract_with_tables(file_content, filename)
     total_chunks = len(chunks)
 
-    # 3.5 AI判空（在审核之前）
-    yield "<h3>🔍 AI 空白项检测</h3>"
+    # 3.5 AI判空（两层判空：扫描+审核）
+    yield "<h3>🔍 AI 两层空白项检测</h3>"
     yield "<div style='margin-bottom: 20px; padding: 15px; background: #e8f4fd; border-radius: 8px;'>"
-    yield "<p>正在检测合同中的空白项...</p>"
+    yield "<p>正在进行<strong>两层AI判空</strong>：第一层扫描候选项 → 第二层审核确认...</p>"
     yield "</div>"
 
     # 推断合同类型（从文件名或内容）
@@ -1232,7 +1233,7 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
     elif "采购" in filename:
         contract_type = "采购合同"
 
-    blank_results = detect_blanks_for_chunks(chunks, contract_type)
+    blank_results = detect_blanks_for_chunks_two_layer(chunks, contract_text, contract_type)
 
     # 输出空白项检测结果
     if blank_results["total"] > 0:
@@ -1246,8 +1247,10 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
             for blank in blanks:
                 confidence = blank.get("confidence", "中")
                 confidence_color = "red" if confidence == "高" else "orange" if confidence == "中" else "gray"
+                verified = blank.get("verified", False)
+                verified_badge = " ✅" if verified else ""
                 yield f"<li style='margin: 5px 0;'>"
-                yield f"<span style='color: {confidence_color}; font-size: 0.8em;'>[{confidence}]</span> "
+                yield f"<span style='color: {confidence_color}; font-size: 0.8em;'>[{confidence}]{verified_badge}</span> "
                 yield f"<strong>{blank.get('field', '未知字段')}</strong>: "
                 yield f"{blank.get('current', '空')} - {blank.get('reason', '')}"
                 yield "</li>"
@@ -1274,37 +1277,35 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
     # 4. 并发审核所有片段
     yield f"<h3>⚡ 正在分拆审核（共 {total_chunks} 个片段）</h3>"
     yield "<div style='margin-bottom: 20px; padding: 15px; background: #e3f2fd; border-radius: 8px;'>"
-    
-    chunk_results = []
-    
-    def audit_with_progress(chunk_text, chunk_index):
-        # 发送进度提示到前端
-        yield f"<p>正在分析第 <strong>{chunk_index+1}</strong> 个片段...</p>"
-        result = audit_chunk(chunk_text, chunk_index, total_chunks)
-        return result
-    
+    yield f"<p>正在并发审核 {total_chunks} 个片段，请稍候...</p>"
+    yield "</div>"
+
     # 使用线程池并发审核
+    chunk_results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(total_chunks, 4)) as executor:
         # 提交所有任务
-        futures = []
+        future_to_chunk = {}
         for i, chunk in enumerate(chunks):
-            # 获取片段内容
             chunk_content = chunk["content"] if isinstance(chunk, dict) else chunk
-            chunk_title = chunk.get("title", f"片段{i+1}") if isinstance(chunk, dict) else f"片段{i+1}"
-            chunk_type = chunk.get("type", "section") if isinstance(chunk, dict) else "section"
-            type_label = "📋" if chunk_type == "section" else "📊"
-
             future = executor.submit(audit_chunk, chunk_content, i, total_chunks)
-            futures.append((i, future, chunk_title, type_label))
+            future_to_chunk[future] = i
 
-        # 按顺序收集结果
-        completed_count = 0
-        for i, future, chunk_title, type_label in futures:
-            result = future.result()
-            chunk_results.append(result)
-            completed_count += 1
-            yield f"<p>{type_label} <strong>{chunk_title}</strong> 分析完成 ({completed_count}/{total_chunks})</p>"
-    
+        # 收集结果
+        results_dict = {}
+        for future in concurrent.futures.as_completed(future_to_chunk):
+            i = future_to_chunk[future]
+            try:
+                result = future.result()
+                results_dict[i] = result
+            except Exception as e:
+                print(f"[分拆审核] 片段 {i+1} 审核出错: {e}")
+                results_dict[i] = f"片段{i+1}审核失败: {str(e)}"
+
+        # 按原始顺序排序结果
+        chunk_results = [results_dict[i] for i in sorted(results_dict.keys())]
+
+    yield "<div style='margin-bottom: 20px; padding: 15px; background: #d4edda; border-radius: 8px;'>"
+    yield f"<p>✅ 所有片段审核完成！</p>"
     yield "</div>"
     yield "<hr style='margin: 20px 0; border: none; border-top: 1px solid #ddd;'>"
     
@@ -1532,4 +1533,242 @@ def build_sectioned_audit_prompt(sections: List[Dict[str, Any]], blanks: List[Di
 """
 
     return prompt
+
+
+# ==================== 两层AI判空 ====================
+
+def detect_blanks_layer_one(chunk: dict, contract_type: str = "") -> list:
+    """
+    第一层AI：扫描片段，找出所有可能的空白项（候选项）
+    宁可多找，不要漏掉
+    """
+    if not DEEPSEEK_API_KEY:
+        print("[判空L1] API Key 未配置，跳过")
+        return []
+
+    chunk_title = chunk.get("title", "")
+    chunk_content = chunk.get("content", "")
+    chunk_type = chunk.get("type", "section")
+
+    type_context = "合同附件表格" if chunk_type == "table" else f"合同【{chunk_title}】部分"
+
+    prompt = f"""扫描以下合同片段，找出所有可能需要填写但未填写的空白项。
+
+【原则】宁可多找，不要漏掉。
+
+【空白形式】
+1. 完全空白：字段名后无内容
+2. 占位符：XXX、_____、（待填写）、[ ]等
+3. 大量空格但内容很少
+4. 不完整值：如"岁以下"、"元/月"缺少数额
+5. 表格空单元格
+
+【合同类型】{contract_type or "通用"}
+【片段类型】{type_context}
+【标题】{chunk_title}
+【内容】{chunk_content[:3000]}
+
+【输出格式】JSON数组：
+[{{"field":"字段名","position":"位置","current":"当前内容","reason":"原因"}}]
+
+返回��数组[]表示无空白项。"""
+
+    try:
+        print(f"[判空L1] 扫描: {chunk_title}")
+
+        response = requests.post(
+            DEEPSEEK_API_URL,
+            headers={
+                "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "model": "deepseek-chat",
+                "messages": [
+                    {"role": "system", "content": "你是合同审核助手，扫描找出所有可能的空白项。宁可多找不要漏掉。"},
+                    {"role": "user", "content": prompt}
+                ],
+                "temperature": 0.0,
+                "response_format": {"type": "json_object"}
+            },
+            timeout=30
+        )
+        response.raise_for_status()
+        result = response.json()
+
+        import json
+        candidates = json.loads(result["choices"][0]["message"]["content"].strip())
+
+        if isinstance(candidates, dict):
+            candidates = [candidates]
+        elif not isinstance(candidates, list):
+            candidates = []
+
+        for c in candidates:
+            c["chunk_title"] = chunk_title
+            c["chunk_type"] = chunk_type
+            c["layer"] = 1
+            c["confidence"] = "待审核"
+
+        print(f"[判空L1] 发现 {len(candidates)} 个候选项")
+        return candidates
+
+    except Exception as e:
+        print(f"[判空L1] 失败: {e}")
+        return []
+
+
+def detect_blanks_layer_two(candidates: list, contract_text: str, contract_type: str = "") -> list:
+    """
+    第二层AI：审核候选项，判断是否真的需要填写
+    只保留真正需要填写的核心字段
+    """
+    if not candidates or not DEEPSEEK_API_KEY:
+        print("[判空L2] 跳过第二层审核")
+        return candidates
+
+    print(f"[判空L2] 审核候选项: {len(candidates)} 个")
+
+    if len(candidates) > 30:
+        candidates = candidates[:30]
+        print(f"[判空L2] 候选项过多，只取前30个")
+
+    candidates_text = "\n".join([
+        f"{i+1}. {c.get('field','未知')} | {c.get('position','')} | {c.get('current','')[:30]} | {c.get('reason','')}"
+        for i, c in enumerate(candidates)
+    ])
+
+    max_len = 4000
+    contract_text = contract_text[:max_len] + "..." if len(contract_text) > max_len else contract_text
+
+    prompt = f"""审核以下"候选空白项"，只保留真正需要填写的核心字段。
+
+【合同类型】{contract_type or "通用"}
+
+【候选项】
+{candidates_text}
+
+【核心字段标准】
+1. 合同效力：编号、日期、当事人名称
+2. 法律必备：期限、内容、金额、违约责任
+3. 业务关键：地址、标准、数量
+4. 人员要求：年龄、资质、证书
+
+【可忽略】
+1. 备注栏、说明栏、补充条款
+2. 表头、标题
+3. 明确标注"可选"、"无需填写"
+4. 合同正文已有约定值的占位符
+
+【输出格式】JSON数组，返回需要填写的候选项索引：
+[0, 2, 5]
+
+空数组[]表示都不需要填写。"""
+
+    try:
+        response = requests.post(
+            DEEPSEEK_API_URL,
+            headers={
+                "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "model": "deepseek-chat",
+                "messages": [
+                    {"role": "system", "content": "你是合同审核助手，严格审核空白项，只保留必须填写的重要字段。"},
+                    {"role": "user", "content": prompt}
+                ],
+                "temperature": 0.0,
+                "response_format": {"type": "json_object"}
+            },
+            timeout=30
+        )
+        response.raise_for_status()
+        result = response.json()
+
+        import json
+        indices = json.loads(result["choices"][0]["message"]["content"].strip())
+
+        if not isinstance(indices, list):
+            indices = []
+
+        verified = []
+        for i in indices:
+            if i < len(candidates):
+                c = candidates[i].copy()
+                c["layer"] = 2
+                c["confidence"] = "高"
+                c["verified"] = True
+                verified.append(c)
+
+        print(f"[判空L2] 保留 {len(verified)} 个空白项")
+        return verified
+
+    except Exception as e:
+        print(f"[判空L2] 失败: {e}，返回全部候选项")
+        for c in candidates:
+            c["confidence"] = "低"
+            c["verified"] = False
+        return candidates
+
+
+def detect_blanks_for_chunks_two_layer(chunks: list, contract_text: str, contract_type: str = "") -> dict:
+    """
+    两层AI判空：第一层扫描候选项，第二层审核确认
+
+    Args:
+        chunks: 片段列表
+        contract_text: 合同全文（用于第二层审核）
+        contract_type: 合同类型
+
+    Returns:
+        {"total": 总数, "by_chunk": {chunk_title: [blanks]}, "all": [all_blanks]}
+    """
+    if not chunks:
+        return {"total": 0, "by_chunk": {}, "all": []}
+
+    print(f"\n[两层判空] 开始检测 {len(chunks)} 个片段...")
+
+    all_candidates = []
+
+    # 第一层：并发扫描所有片段
+    print(f"[两层判空] === 第一层：扫描候选项 ===")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(chunks), 4)) as executor:
+        futures = {executor.submit(detect_blanks_layer_one, chunk, contract_type): chunk for chunk in chunks}
+
+        for future in concurrent.futures.as_completed(futures):
+            chunk = futures[future]
+            try:
+                candidates = future.result()
+                if candidates:
+                    all_candidates.extend(candidates)
+            except Exception as e:
+                print(f"[两层判空] 第一层出错: {e}")
+
+    print(f"[两层判空] 第一层完成，发现 {len(all_candidates)} 个候选项")
+
+    if not all_candidates:
+        print(f"[两层判空] 无候选项，跳过第二层")
+        return {"total": 0, "by_chunk": {}, "all": []}
+
+    # 第二层：审核所有候选项
+    print(f"[两层判空] === 第二层：审核候选项 ===")
+    verified_blanks = detect_blanks_layer_two(all_candidates, contract_text, contract_type)
+
+    # 按chunk分组
+    blanks_by_chunk = {}
+    for blank in verified_blanks:
+        chunk_title = blank.get("chunk_title", "未知")
+        if chunk_title not in blanks_by_chunk:
+            blanks_by_chunk[chunk_title] = []
+        blanks_by_chunk[chunk_title].append(blank)
+
+    result = {
+        "total": len(verified_blanks),
+        "by_chunk": blanks_by_chunk,
+        "all": verified_blanks
+    }
+
+    print(f"[两层判空] 完成，最终确认 {result['total']} 个空白项\n")
+    return result
 
