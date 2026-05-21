@@ -13,7 +13,7 @@ from typing import Optional
 from audit_engine import audit_contract, audit_contract_stream_with_rules, audit_contract_chunked_stream
 from template_manager import template_manager
 from template_validator import TemplateValidator
-from blank_detector import BlankDetector
+from blank_detector_v2 import blank_detector_v2
 from docx_preview import DocxPreview
 from document_editor import document_editor
 
@@ -212,25 +212,24 @@ async def audit_contract_new(
         except Exception as e:
             print(f"[API] 模板校验出错: {e}")
 
-    # 2. 空白检测（AI判空）
+    # 2. 空白检测（规则 + AI 筛选）
     if can_edit:
         try:
-            from audit_engine import smart_split_contract_with_tables, detect_blanks_for_chunks
-            chunks = smart_split_contract_with_tables(content, file.filename)
             contract_type = "保安服务合同" if "保安" in file.filename else "物业服务合同" if "物业" in file.filename else ""
-            blank_results = detect_blanks_for_chunks(chunks, contract_type)
+            blank_detection_result = blank_detector_v2.detect(content, file.filename, contract_type)
+            detected_blanks = blank_detection_result.get("blanks", [])
 
             # 转换为前端期望的格式
             formatted_blanks = []
-            for blank in blank_results.get('all', []):
+            for blank in detected_blanks:
                 formatted_blank = {
-                    'description': f"{blank.get('field', '未知字段')} - {blank.get('reason', '')}",
+                    'description': f"{blank.get('field', '未知字段')}",
                     'location': {
-                        'type': 'ai_detected',
+                        'type': 'rule_detected',
                         'text': blank.get('current', ''),
                         'position': blank.get('position', ''),
                         'confidence': blank.get('confidence', '中'),
-                        'chunk_title': blank.get('chunk_title', '')
+                        'source': blank.get('source', 'rule')
                     }
                 }
                 formatted_blanks.append(formatted_blank)
@@ -238,10 +237,10 @@ async def audit_contract_new(
             result["blanks"] = formatted_blanks
             result["blank_summary"] = {
                 "total": len(formatted_blanks),
-                "by_chunk": {k: len(v) for k, v in blank_results["by_chunk"].items()}
+                "by_source": {}
             }
         except Exception as e:
-            print(f"[API] AI空白检测出错: {e}")
+            print(f"[API] 空白检测出错: {e}")
             # 失败时使用旧的方式
             try:
                 detector = BlankDetector()
@@ -433,13 +432,9 @@ async def audit_contract_stream(
             except Exception as e:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': f'规则审核出错: {str(e)}'})}\n\n"
 
-            # 5. 智能切分（包含表格）和AI判空
-            yield f"data: {json.dumps({'type': 'progress', 'step': 'split_and_detect', 'message': '正在智能切分合同并检测空白项...'})}\n\n"
+            # 5. 智能切分和空白项检测（规则 + AI）
+            yield f"data: {json.dumps({'type': 'progress', 'step': 'split_and_detect', 'message': '正在检测空白项...'})}\n\n"
             await asyncio.sleep(0.1)
-
-            from audit_engine import smart_split_contract_with_tables, detect_blanks_for_chunks
-            chunks = smart_split_contract_with_tables(content, filename)
-            total_chunks = len(chunks)
 
             # 推断合同类型
             contract_type = ""
@@ -450,27 +445,37 @@ async def audit_contract_stream(
             elif "租赁" in filename:
                 contract_type = "租赁合同"
 
-            # AI判空
-            blank_results = detect_blanks_for_chunks(chunks, contract_type)
+            # 使用V2检测器：规则检测 + AI筛选
+            blank_detection_result = blank_detector_v2.detect(content, filename, contract_type)
+            detected_blanks = blank_detection_result.get("blanks", [])
 
-            # 发送切分完成和空白检测结果
-            yield f"data: {json.dumps({'type': 'split_complete', 'total_chunks': total_chunks, 'message': f'已将合同切分为 {total_chunks} 个片段'})}\n\n"
-            await asyncio.sleep(0.1)
-
-            # 转换AI判空结果为前端期望的格式
+            # 转换为前端期望的格式
             formatted_blanks = []
-            for blank in blank_results.get('all', []):
+            for blank in detected_blanks:
                 formatted_blank = {
-                    'description': f"{blank.get('field', '未知字段')} - {blank.get('reason', '')}",
+                    'description': f"{blank.get('field', '未知字段')}",
                     'location': {
-                        'type': 'ai_detected',  # 标记为AI检测
+                        'type': 'rule_detected',  # 标记为规则检测
                         'text': blank.get('current', ''),
                         'position': blank.get('position', ''),
                         'confidence': blank.get('confidence', '中'),
-                        'chunk_title': blank.get('chunk_title', '')
+                        'source': blank.get('source', 'rule')
                     }
                 }
                 formatted_blanks.append(formatted_blank)
+
+            # 发送空白检测结果
+            yield f"data: {json.dumps({'type': 'blank_detection', 'blanks': formatted_blanks, 'count': len(formatted_blanks)})}\n\n"
+            await asyncio.sleep(0.1)
+
+            # 智能切分用于后续审核
+            from audit_engine import smart_split_contract_with_tables
+            chunks = smart_split_contract_with_tables(content, filename)
+            total_chunks = len(chunks)
+
+            yield f"data: {json.dumps({'type': 'split_complete', 'total_chunks': total_chunks, 'message': f'已将合同切分为 {total_chunks} 个片段'})}\n\n"
+            await asyncio.sleep(0.1)
+
 
             # 发送AI判空结果（使用前端期望的格式）
             yield f"data: {json.dumps({'type': 'blank_detection', 'blanks': formatted_blanks, 'count': len(formatted_blanks)})}\n\n"
