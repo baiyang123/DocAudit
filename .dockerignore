@@ -1,0 +1,13 @@
+.venv
+venv
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.git
+.gitignore
+.env.example
+*.md
+.DS_Store
+temp/*
+!temp/.gitkeep

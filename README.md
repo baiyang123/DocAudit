@@ -67,19 +67,72 @@ python main.py
 
 服务启动后访问：http://localhost:8000
 
-## 部署到测试/生产环境
+## Docker 部署（推荐）
 
-### 使用 Supervisor 部署（推荐 Linux）
-
-1. 安装 Supervisor：
+### 快速启动
 
 ```bash
-sudo apt-get install supervisor
+# 1. 配置环境变量
+cp .env.example .env
+# 编辑 .env 文件，填入 DEEPSEEK_API_KEY
+
+# 2. 启动服务
+docker-compose up -d
+
+# 3. 查看日志
+docker-compose logs -f
+
+# 4. 停止服务
+docker-compose down
 ```
 
-2. 创建配置文件 `/etc/supervisor/conf.d/doc-audit.conf`：
+### 自定义端口
 
-```ini
+修改 `docker-compose.yml` 中的端口映射：
+
+```yaml
+ports:
+  - "8080:8000"  # 宿主机端口:容器端口
+```
+
+### 数据持久化
+
+以下目录已挂载到宿主机：
+
+- `./templates/contract_templates` - 合同模板文件
+- `./temp` - 临时文件目录
+
+### 使用 Nginx 反向代理
+
+配置 Nginx：
+
+```nginx
+server {
+    listen 80;
+    server_name your-domain.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 300s;
+    }
+}
+```
+
+### 传统部署方式
+
+<details>
+<summary>点击展开 Supervisor / systemd 部署方式</summary>
+
+#### Supervisor 部署
+
+```bash
+# 安装
+sudo apt-get install supervisor
+
+# 创建配置文件 /etc/supervisor/conf.d/doc-audit.conf
 [program:doc-audit]
 directory=/path/to/DocAudit
 command=/path/to/DocAudit/venv/bin/python main.py
@@ -88,17 +141,14 @@ autostart=true
 autorestart=true
 stderr_logfile=/var/log/doc-audit.err.log
 stdout_logfile=/var/log/doc-audit.out.log
-```
 
-3. 启动服务：
-
-```bash
+# 启动
 sudo supervisorctl reread
 sudo supervisorctl update
 sudo supervisorctl start doc-audit
 ```
 
-### 使用 systemd 部署（推荐 Linux）
+#### systemd 部署
 
 创建服务文件 `/etc/systemd/system/doc-audit.service`：
 
@@ -126,47 +176,7 @@ sudo systemctl daemon-reload
 sudo systemctl start doc-audit
 sudo systemctl enable doc-audit
 ```
-
-### 使用 Nginx 反向代理
-
-配置 Nginx：
-
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-
-    location / {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_read_timeout 300s;
-    }
-}
-```
-
-### Docker 部署
-
-```dockerfile
-FROM python:3.9-slim
-
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY . .
-
-EXPOSE 8000
-CMD ["python", "main.py"]
-```
-
-构建并运行：
-
-```bash
-docker build -t doc-audit .
-docker run -d -p 8000:8000 --env-file .env doc-audit
-```
+</details>
 
 ## 项目结构
 

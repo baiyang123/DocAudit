@@ -1,0 +1,22 @@
+version: '3.8'
+
+services:
+  doc-audit:
+    build: .
+    container_name: doc-audit
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      # 挂载模板目录（可选，便于管理模板文件）
+      - ./templates/contract_templates:/app/templates/contract_templates
+      # 挂载临时文件目录
+      - ./temp:/app/temp
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
