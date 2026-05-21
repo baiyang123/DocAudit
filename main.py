@@ -380,10 +380,23 @@ async def download_document(session_id: str):
     filename = os.path.basename(temp_path).split("_", 1)[-1]
     filename = document_editor.get_download_filename(filename, modified=True)
 
-    return FileResponse(
-        temp_path,
+    # 处理中文文件名编码
+    from fastapi.responses import Response
+    import urllib.parse
+
+    # 读取文件内容
+    with open(temp_path, 'rb') as f:
+        content = f.read()
+
+    # URL编码文件名以支持中文
+    encoded_filename = urllib.parse.quote(filename)
+
+    return Response(
+        content=content,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        filename=filename
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"
+        }
     )
 
 

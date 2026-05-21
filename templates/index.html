@@ -1921,11 +1921,28 @@
         document.getElementById('saveEdit').onclick = saveEdit;
 
         document.getElementById('backToStep1').onclick = () => {
-            // 重置状态
+            // 重置所有状态（回到步骤1重新选择模板）
             state.uploadedFile = null;
             state.auditResult = null;
+            state.auditResultText = null;
             state.sessionId = null;
             state.blanks = [];
+            state.selectedTemplate = null;  // 清空模板选择
+            state.currentStep = 1;
+
+            // 重置UI显示
+            document.getElementById('selectedTemplateName').textContent = '未选择';
+            document.getElementById('uploadSection').classList.remove('hidden');
+            document.getElementById('auditProgress').classList.add('hidden');
+            document.getElementById('auditResultSection').classList.add('hidden');
+            document.getElementById('fileInput').value = '';
+
+            // 清空结果显示
+            document.getElementById('blanksList').innerHTML = '';
+            document.getElementById('risksList').innerHTML = '';
+            document.getElementById('summaryContent').innerHTML = '';
+            document.getElementById('documentPreview').innerHTML = '';
+
             goToStep(1);
         };
 
@@ -1935,10 +1952,19 @@
             document.getElementById('auditProgress').classList.add('hidden');
             document.getElementById('auditResultSection').classList.add('hidden');
             document.getElementById('step2Title').textContent = '上传合同';
+            // 重置文件输入框（重要：清空value值，否则选择相同文件不会触发onchange）
+            document.getElementById('fileInput').value = '';
             // 重置状态
             state.uploadedFile = null;
             state.auditResult = null;
+            state.auditResultText = null;
             state.blanks = [];
+            state.selectedTemplate = null;
+            // 清空结果显示
+            document.getElementById('blanksList').innerHTML = '';
+            document.getElementById('risksList').innerHTML = '';
+            document.getElementById('summaryContent').innerHTML = '';
+            document.getElementById('documentPreview').innerHTML = '';
         };
 
         document.getElementById('downloadBtn').onclick = () => {
