@@ -377,8 +377,21 @@ async def download_document(session_id: str):
     if not temp_path or not os.path.exists(temp_path):
         raise HTTPException(status_code=404, detail="文档不存在或已过期")
 
-    filename = os.path.basename(temp_path).split("_", 1)[-1]
-    filename = document_editor.get_download_filename(filename, modified=True)
+    # 获取原始文件名
+    original_filename = document_editor.get_original_filename(session_id)
+
+    # 如果没有保存原始文件名，从临时路径中提取
+    if not original_filename:
+        basename = os.path.basename(temp_path)
+        # 格式: doc_audit_{session_id}_{original_filename}
+        # 去掉 doc_audit_ 前缀和 session_id
+        parts = basename.split('_', 2)  # 分成最多3部分
+        if len(parts) >= 3:
+            original_filename = parts[2]
+        else:
+            original_filename = basename
+
+    filename = document_editor.get_download_filename(original_filename, modified=True)
 
     # 处理中文文件名编码
     from fastapi.responses import Response

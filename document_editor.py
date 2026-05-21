@@ -14,6 +14,7 @@ class DocumentEditor:
         # 临时存储修改后的文档
         self.temp_dir = tempfile.gettempdir()
         self.temp_files = {}  # {session_id: file_path}
+        self.original_filenames = {}  # {session_id: original_filename}
 
     def apply_modifications(self, file_content: bytes, filename: str, modifications: List[Dict[str, Any]]) -> bytes:
         """
@@ -85,6 +86,7 @@ class DocumentEditor:
             f.write(file_content)
 
         self.temp_files[session_id] = temp_path
+        self.original_filenames[session_id] = filename  # 保存原始文件名
         print(f"[文档编辑] 保存临时文件: {temp_path}")
 
         return temp_path
@@ -94,6 +96,12 @@ class DocumentEditor:
         获取临时文件路径
         """
         return self.temp_files.get(session_id)
+
+    def get_original_filename(self, session_id: str) -> str:
+        """
+        获取原始文件名
+        """
+        return self.original_filenames.get(session_id)
 
     def cleanup_temp_file(self, session_id: str) -> None:
         """
