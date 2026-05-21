@@ -12,7 +12,7 @@
 | **空白检测** | 规则引擎 + AI 双重检测，精准识别合同中待填写的空白项 |
 | **风险审核** | AI 智能分析合同条款，识别潜在风险并给出修改建议 |
 | **智能切分** | 自动将长合同切分为多个片段，并发审核提升效率 |
-| **在���修改** | 直接在网页上编辑合同内容，实时保存并下载 |
+| **在线修改** | 直接在网页上编辑合同内��，实时保存并下载 |
 | **流式展示** | 实时显示审核进度和结果，无需等待 |
 
 ### 支持格式
@@ -21,18 +21,71 @@
 - **.pdf** - 审核功能支持
 - **图片** (.jpg/.png) - OCR识别后审核
 
-## 快速开始
+---
 
-### 环境要求
+## 部署方式
 
-- Python 3.8+
-- DeepSeek API Key
+### 方式一：Docker 部署（推荐）
 
-### 安装部署
+#### 前置要求
+
+- Docker 20.10+
+- Docker Compose 2.0+
+
+#### 部署步骤
 
 ```bash
 # 1. 克隆项目
-git clone <repository-url>
+git clone http://git.liando.cn/baiy/docaudit.git
+cd DocAudit
+
+# 2. 配置环境变量
+# 创建 .env 文件，填入 DeepSeek API Key
+cat > .env << EOF
+DEEPSEEK_API_KEY=your_api_key_here
+EOF
+
+# 3. 启动服务
+docker-compose up -d
+
+# 4. 查看日志
+docker-compose logs -f
+
+# 5. 停止服务
+docker-compose down
+```
+
+#### 自定义配置
+
+修改 `docker-compose.yml` 中的配置：
+
+```yaml
+services:
+  doc-audit:
+    ports:
+      - "8080:8000"  # 修改宿主机端口
+```
+
+#### 数据持久化
+
+已挂载目录：
+- `./templates/contract_templates` - 合同模板
+- `./temp` - 临时文件
+
+---
+
+### 方式二：传统部署
+
+#### 前置要求
+
+- Python 3.8+
+- pip
+
+#### 部署步骤
+
+```bash
+# 1. 克隆项目
+git clone http://git.liando.cn/baiy/docaudit.git
 cd DocAudit
 
 # 2. 创建虚拟环境
@@ -48,107 +101,18 @@ source venv/bin/activate
 pip install -r requirements.txt
 
 # 5. 配置环境变量
-# 复制 .env.example 并填入 DeepSeek API Key
-```
-
-### 环境变量配置
-
-创建 `.env` 文件：
-
-```env
+# 创建 .env 文件
+cat > .env << EOF
 DEEPSEEK_API_KEY=your_api_key_here
-```
+EOF
 
-### 启动服务
-
-```bash
+# 6. 启动服务（测试）
 python main.py
 ```
 
 服务启动后访问：http://localhost:8000
 
-## Docker 部署（推荐）
-
-### 快速启动
-
-```bash
-# 1. 配置环境变量
-cp .env.example .env
-# 编辑 .env 文件，填入 DEEPSEEK_API_KEY
-
-# 2. 启动服务
-docker-compose up -d
-
-# 3. 查看日志
-docker-compose logs -f
-
-# 4. 停止服务
-docker-compose down
-```
-
-### 自定义端口
-
-修改 `docker-compose.yml` 中的端口映射：
-
-```yaml
-ports:
-  - "8080:8000"  # 宿主机端口:容器端口
-```
-
-### 数据持久化
-
-以下目录已挂载到宿主机：
-
-- `./templates/contract_templates` - 合同模板文件
-- `./temp` - 临时文件目录
-
-### 使用 Nginx 反向代理
-
-配置 Nginx：
-
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-
-    location / {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_read_timeout 300s;
-    }
-}
-```
-
-### 传统部署方式
-
-<details>
-<summary>点击展开 Supervisor / systemd 部署方式</summary>
-
-#### Supervisor 部署
-
-```bash
-# 安装
-sudo apt-get install supervisor
-
-# 创建配置文件 /etc/supervisor/conf.d/doc-audit.conf
-[program:doc-audit]
-directory=/path/to/DocAudit
-command=/path/to/DocAudit/venv/bin/python main.py
-user=www-data
-autostart=true
-autorestart=true
-stderr_logfile=/var/log/doc-audit.err.log
-stdout_logfile=/var/log/doc-audit.out.log
-
-# 启动
-sudo supervisorctl reread
-sudo supervisorctl update
-sudo supervisorctl start doc-audit
-```
-
-#### systemd 部署
+#### 后台运行（systemd）
 
 创建服务文件 `/etc/systemd/system/doc-audit.service`：
 
@@ -164,6 +128,7 @@ WorkingDirectory=/path/to/DocAudit
 Environment="PATH=/path/to/DocAudit/venv/bin"
 ExecStart=/path/to/DocAudit/venv/bin/python main.py
 Restart=always
+RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
@@ -172,11 +137,76 @@ WantedBy=multi-user.target
 启动服务：
 
 ```bash
+# 重载配置
 sudo systemctl daemon-reload
+
+# 启动服务
 sudo systemctl start doc-audit
+
+# 开机自启
 sudo systemctl enable doc-audit
+
+# 查看状态
+sudo systemctl status doc-audit
+
+# 查看日志
+sudo journalctl -u doc-audit -f
 ```
-</details>
+
+#### 后台运行（Supervisor）
+
+安装 Supervisor：
+
+```bash
+sudo apt-get install supervisor
+```
+
+创建配置文件 `/etc/supervisor/conf.d/doc-audit.conf`：
+
+```ini
+[program:doc-audit]
+directory=/path/to/DocAudit
+command=/path/to/DocAudit/venv/bin/python main.py
+user=www-data
+autostart=true
+autorestart=true
+stderr_logfile=/var/log/doc-audit.err.log
+stdout_logfile=/var/log/doc-audit.out.log
+```
+
+启动服务：
+
+```bash
+sudo supervisorctl reread
+sudo supervisorctl update
+sudo supervisorctl start doc-audit
+```
+
+---
+
+### Nginx 反向代理（可选）
+
+配置 Nginx：
+
+```nginx
+server {
+    listen 80;
+    server_name your-domain.com;
+
+    client_max_body_size 10M;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 300s;
+        proxy_buffering off;
+    }
+}
+```
+
+---
 
 ## 项目结构
 
@@ -193,9 +223,12 @@ DocAudit/
 ├── rules.py                # 规则引擎
 ├── config.py               # 配置文件
 ├── requirements.txt        # 依赖列表
+├── Dockerfile              # Docker 镜像
+├── docker-compose.yml      # Docker 编排
 ├── templates/
 │   ├── index.html         # 前端页面
 │   └── contract_templates/ # 合同模板目录
+├── test/                   # 测试文档
 └── temp/                   # 临时文件目录
 ```
 
