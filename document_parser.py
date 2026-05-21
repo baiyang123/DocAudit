@@ -60,3 +60,122 @@ def extract_contract_text(file_content: bytes, filename: str) -> str:
     else:
         print(f"[解析器] 不支持的文件格式：{ext}")
         raise ValueError(f"不支持的文件格式：{ext}")
+
+
+def extract_attachment_list(doc) -> list:
+    """
+    从文档中提取附件列表（从"十三、附件"或类似章节）
+    返回: ["附件一：xxx", "附件二：xxx", ...]
+    """
+    import re
+    attachments = []
+
+    # 查找附件章节
+    for i, para in enumerate(doc.paragraphs):
+        text = para.text.strip()
+        # 匹配"十三、附件"或类似章节
+        if re.match(r'^[一二三四五六七八九十百千]+、\s*附件', text):
+            # 向后查找附件列表
+            for j in range(i+1, min(i+20, len(doc.paragraphs))):
+                next_text = doc.paragraphs[j].text.strip()
+                if not next_text:
+                    continue
+                # 匹配附件格式：附件X、xxx 或 附件X：xxx
+                match = re.match(r'^附件[一二三四五六七八九十百千\d]+[、：:.]\s*(.+)', next_text)
+                if match:
+                    attachments.append(next_text)
+                # 如果遇到其他章节，停止
+                elif re.match(r'^[一二三四五六七八九十百千]+、', next_text):
+                    break
+            break
+
+    return attachments
+
+
+def extract_contract_with_tables(file_content: bytes, filename: str) -> dict:
+    """
+    提取合同内容，包括段落和表格
+    返回: {"text": "...", "tables": [{"title": "...", "content": "...", "rows": 10, "cols": 4}]}
+    """
+    ext = os.path.splitext(filename)[1].lower()
+    print(f"[解析器] 文件：{filename}，扩展名：{ext}")
+
+    if ext != ".docx":
+        # 非 Word 文档，只返回文本
+        return {
+            "text": extract_contract_text(file_content, filename),
+            "tables": [],
+            "has_tables": False
+        }
+
+    try:
+        from docx import Document
+        doc = Document(BytesIO(file_content))
+
+        # 提取段落文本
+        text = "\n".join([para.text for para in doc.paragraphs])
+
+        # 提取附件列表
+        attachment_list = extract_attachment_list(doc)
+
+        # 提取表格
+        tables = []
+        for i, table in enumerate(doc.tables):
+            # 获取表格内容
+            table_text = []
+            for row in table.rows:
+                row_text = [cell.text.strip() for cell in row.cells]
+                table_text.append(" | ".join(row_text))
+
+            table_content = "\n".join(table_text)
+
+            # 获取标题（优先从内容中识别附件标题）
+            title = f"表格{i+1}"
+
+            # 检查第一行是否包含附件标题
+            if table.rows and table.rows[0].cells:
+                first_row_text = table_text[0] if table_text else ""
+                # 查找"附件"关键词
+                for cell_text in table.rows[0].cells:
+                    cell_text_clean = cell_text.text.strip()
+                    if cell_text_clean.startswith("附件"):
+                        title = cell_text_clean
+                        break
+                # 如果第一行没找到，检查整个第一行文本
+                if title == f"表格{i+1}" and "附件" in first_row_text:
+                    # 从第一行提取附件标题
+                    parts = first_row_text.split(" | ")
+                    for part in parts:
+                        part = part.strip()
+                        if part.startswith("附件") and len(part) > 5:
+                            title = part
+                            break
+
+                # 如果还是没有找到，尝试从附件列表中按顺序匹配
+                if title == f"表格{i+1}" and attachment_list and i < len(attachment_list):
+                    title = attachment_list[i]
+
+            tables.append({
+                "index": i,
+                "title": title,
+                "content": table_content,
+                "rows": len(table.rows),
+                "cols": len(table.columns),
+                "char_count": len(table_content)
+            })
+
+        print(f"[解析器] 提取文本：{len(text)} 字符，表格：{len(tables)} 个")
+
+        return {
+            "text": text,
+            "tables": tables,
+            "has_tables": len(tables) > 0
+        }
+
+    except Exception as e:
+        print(f"[解析器] 表格提取失败：{str(e)}")
+        return {
+            "text": extract_text_from_docx(file_content),
+            "tables": [],
+            "has_tables": False
+        }

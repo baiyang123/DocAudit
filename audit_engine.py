@@ -8,9 +8,45 @@ from config import DEEPSEEK_API_KEY, DEEPSEEK_API_URL, LIANDONG_KNOWLEDGE
 # 测试模式：使用 Mock 响应（不需要实际 API 调用）
 USE_MOCK = False
 
-# 分拆审核配置
-MAX_CHUNK_CHARS = 3000  # 每个片段最大字符数
-OVERLAP_CHARS = 300     # 重叠字符数
+# ==================== 智能拆分配置 ====================
+
+# 拆分阈值
+MIN_CHUNK_CHARS = 800     # 最小阈值：小于此值的章节需要合并
+MAX_CHUNK_CHARS = 4000    # 最大阈值：大于此值的章节按子章节切分
+SMART_MERGE_THRESHOLD = 1500  # 相邻片段总字符数小于此值时直接合并
+
+# 顶层章节识别模式（按优先级）
+TOP_LEVEL_PATTERNS = [
+    r'^([一二三四五六七八九十百千]+)、\s*(.+)$',      # 一、xxx
+    r'^(\d+)、\s*(.+)$',                            # 1、xxx
+    r'^第([一二三四五六七八九十百千]+)[章节条款篇]\s*(.+)$',  # 第一章 xxx
+]
+
+# 子章节识别模式
+SUB_LEVEL_PATTERNS = [
+    r'^(\d+\.\d+)\s*(.+)$',           # 1.1 xxx
+    r'^([一二三四五六七八九十]+)[、\.]\s*(.+)$',  # （一）xxx
+    r'^\(([^)]+)\)\s*(.+)$',          # (1) xxx
+]
+
+# 语义分组规则（用于智能合并）
+SEMANTIC_GROUPS = {
+    "rights_obligations": ["权利", "义务"],
+    "payment": ["费用", "付款", "支付", "结算"],
+    "legal": ["不可抗力", "争议", "违约", "保险", "备案"],
+    "service": ["服务期限", "服务标准", "工作标准"],
+    "attachment": ["附件"],
+}
+
+# 互补标题对（如甲方权利 + 乙方义务）
+COMPLEMENTARY_PAIRS = [
+    ("甲方", "乙方"),
+    ("权利", "义务"),
+]
+
+# 旧配置（保留兼容）
+MAX_CHUNK_CHARS_OLD = 3000
+OVERLAP_CHARS = 300
 
 def build_audit_prompt(contract_text: str) -> str:
     max_len = 8000
@@ -73,7 +109,599 @@ def build_summary_prompt(chunk_results: list) -> str:
     print(f"[汇总提示词] 构建完成，总长度：{len(prompt)} 字符")
     return prompt
 
+# ==================== 智能拆分核心函数 ====================
+
+def detect_top_level_section(title: str) -> tuple:
+    """
+    检测是否是顶层章节标题
+    返回: (是否匹配, 章节编号, 标题文本)
+    """
+    import re
+    for pattern in TOP_LEVEL_PATTERNS:
+        match = re.match(pattern, title.strip())
+        if match:
+            number = match.group(1)
+            title_text = match.group(2) if len(match.groups()) >= 2 else ""
+            return True, number, title_text
+    return False, None, title
+
+
+def detect_sub_level_section(title: str) -> tuple:
+    """
+    检测是否是子章节标题
+    返回: (是否匹配, 章节编号, 标题文本)
+    """
+    import re
+    for pattern in SUB_LEVEL_PATTERNS:
+        match = re.match(pattern, title.strip())
+        if match:
+            number = match.group(1)
+            title_text = match.group(2) if len(match.groups()) >= 2 else ""
+            return True, number, title_text
+    return False, None, title
+
+
+def extract_sections_from_text(text: str) -> list:
+    """
+    从纯文本中提取章节结构
+    返回: [{"number": "一", "title": "xxx", "content": "...", "full_title": "一、xxx", "char_count": 100}, ...]
+    """
+    import re
+
+    lines = text.split('\n')
+    sections = []
+    current_section = None
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            # 保留空行（可能用于格式）
+            if current_section:
+                current_section["content"] += "\n"
+            continue
+
+        # 检测是否是顶层章节
+        is_top, number, title_text = detect_top_level_section(stripped)
+
+        if is_top:
+            # 保存上一个章节
+            if current_section:
+                current_section["content"] = current_section["content"].strip()
+                current_section["char_count"] = len(current_section["content"])
+                sections.append(current_section)
+
+            # 开始新章节
+            current_section = {
+                "number": number,
+                "title": title_text,
+                "full_title": stripped,
+                "content": "",
+            }
+        elif current_section:
+            # 添加到当前章节
+            current_section["content"] += line + "\n"
+
+    # 保存最后一个章节
+    if current_section:
+        current_section["content"] = current_section["content"].strip()
+        current_section["char_count"] = len(current_section["content"])
+        sections.append(current_section)
+
+    print(f"[章节提取] 提取到 {len(sections)} 个顶层章节")
+    return sections
+
+
+def merge_small_sections(sections: list) -> list:
+    """
+    合并小章节（字符数 < MIN_CHUNK_CHARS）
+    相邻的小章节会被合并
+    """
+    if not sections:
+        return []
+
+    merged = []
+    i = 0
+
+    while i < len(sections):
+        current = sections[i].copy()
+
+        # 向后查找可以合并的小章节
+        while i + 1 < len(sections):
+            next_section = sections[i + 1]
+
+            # 如果当前章节已经足够大，停止合并
+            if current["char_count"] >= MIN_CHUNK_CHARS:
+                break
+
+            # 如果下一章节也很大，不合并
+            if next_section["char_count"] >= MIN_CHUNK_CHARS:
+                break
+
+            # 合并到当前章节
+            current["content"] += "\n\n" + next_section["content"]
+            current["char_count"] += next_section["char_count"]
+            current["title"] += " + " + next_section["title"]
+            current["full_title"] += " + " + next_section["full_title"]
+            i += 1
+
+        merged.append(current)
+        i += 1
+
+    print(f"[小节合并] 从 {len(sections)} 个章节合并为 {len(merged)} 个")
+    return merged
+
+
+def get_semantic_group(title: str) -> str:
+    """
+    根据标题判断语义分组
+    返回分组名称，如果不属于任何分组返回 None
+    """
+    title_lower = title.lower()
+    for group_name, keywords in SEMANTIC_GROUPS.items():
+        for keyword in keywords:
+            if keyword in title:
+                return group_name
+    return None
+
+
+def are_complementary(title1: str, title2: str) -> bool:
+    """
+    判断两个标题是否互补（如"甲方权利"和"乙方义务"）
+    """
+    for pair in COMPLEMENTARY_PAIRS:
+        if pair[0] in title1 and pair[1] in title2:
+            return True
+        if pair[1] in title1 and pair[0] in title2:
+            return True
+    return False
+
+
+def ai_should_merge(chunk1: dict, chunk2: dict) -> bool:
+    """
+    使用 AI 判断两个片段是否应该合并
+    返回 True/False
+    """
+    if not DEEPSEEK_API_KEY:
+        print("[AI合并] API Key 未配置，跳过AI判断")
+        return False
+
+    prompt = f"""
+你是一个合同审核专家。请判断以下两个合同章节是否应该合并进行审核。
+
+【章节A】
+标题：{chunk1['title']}
+内容长度：{chunk1.get('char_count', 0)} 字符
+
+【章节B】
+标题：{chunk2['title']}
+内容长度：{chunk2.get('char_count', 0)} 字符
+
+【判断标准】
+1. 如果两个章节内容高度相关（如甲方权利和乙方义务），应该合并
+2. 如果两个章节都属于同一类型（如都是法律免责条款），应该合并
+3. 如果两个章节内容独立，各自审核即可，则不合并
+
+【回答格式】
+只回答"是"或"否"，不要其他内容。
+"""
+
+    try:
+        headers = {
+            "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+            "Content-Type": "application/json"
+        }
+        payload = {
+            "model": "deepseek-chat",
+            "messages": [
+                {"role": "system", "content": "你是一个合同审核助手，擅长判断章节关系。"},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.1,
+            "max_tokens": 10
+        }
+        response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=10)
+        response.raise_for_status()
+        result = response.json()
+        content = result["choices"][0]["message"]["content"].strip()
+        print(f"[AI合并] 判断结果：{content}")
+        return "是" in content
+    except Exception as e:
+        print(f"[AI合并] 判断失败：{e}")
+        return False
+
+
+def semantic_merge(chunks: list) -> list:
+    """
+    语义合并：根据内容相关性合并片段
+    使用混合策略：关键词匹配 + AI判断
+    """
+    if len(chunks) <= 1:
+        return chunks
+
+    merged = []
+    i = 0
+
+    while i < len(chunks):
+        current = chunks[i].copy()
+
+        # 尝试与后续片段合并
+        while i + 1 < len(chunks):
+            next_chunk = chunks[i + 1]
+            should_merge_result = False
+
+            # 规则1：相邻小片段直接合并
+            total_chars = current.get("char_count", 0) + next_chunk.get("char_count", 0)
+            if total_chars < SMART_MERGE_THRESHOLD:
+                print(f"[语义合并] 小片段合并：{current['title']} + {next_chunk['title']} ({total_chars}字符)")
+                should_merge_result = True
+
+            # 规则2：同语义分组
+            elif not should_merge_result:
+                group1 = get_semantic_group(current["title"])
+                group2 = get_semantic_group(next_chunk["title"])
+                if group1 and group1 == group2:
+                    print(f"[语义合并] 同组合并 [{group1}]：{current['title']} + {next_chunk['title']}")
+                    should_merge_result = True
+
+            # 规则3：互补标题
+            elif not should_merge_result:
+                if are_complementary(current["title"], next_chunk["title"]):
+                    print(f"[语义合并] 互补合并：{current['title']} + {next_chunk['title']}")
+                    should_merge_result = True
+
+            # 规则4：AI 判断（仅在前3个规则都不满足时）
+            elif not should_merge_result:
+                print(f"[语义合并] AI判断中：{current['title']} + {next_chunk['title']}")
+                should_merge_result = ai_should_merge(current, next_chunk)
+
+            if should_merge_result:
+                # 执行合并
+                current["content"] += "\n\n" + next_chunk["content"]
+                current["char_count"] = current.get("char_count", 0) + next_chunk.get("char_count", 0)
+                current["title"] += " + " + next_chunk["title"]
+                if "full_title" in current and "full_title" in next_chunk:
+                    current["full_title"] += " + " + next_chunk["full_title"]
+                i += 1
+            else:
+                break
+
+        merged.append(current)
+        i += 1
+
+    print(f"[语义合并] 从 {len(chunks)} 个片段合并为 {len(merged)} 个")
+    return merged
+
+
+def split_large_section(section: dict) -> list:
+    """
+    拆分超大章节（字符数 > MAX_CHUNK_CHARS）
+    按子章节或段落拆分
+    """
+    import re
+
+    content = section["content"]
+    if len(content) <= MAX_CHUNK_CHARS:
+        return [section]
+
+    print(f"[大节拆分] 拆分超大章节：{section['title']} ({len(content)} 字符)")
+
+    # 尝试按子章节拆分
+    lines = content.split('\n')
+    sub_sections = []
+    current_sub = None
+
+    for line in lines:
+        is_sub, number, title_text = detect_sub_level_section(line.strip())
+
+        if is_sub:
+            if current_sub:
+                sub_sections.append(current_sub)
+            current_sub = {
+                "number": section["number"] + "." + number,
+                "title": title_text,
+                "full_title": line.strip(),
+                "content": "",
+                "parent": section["title"]
+            }
+        elif current_sub:
+            current_sub["content"] += line + "\n"
+        else:
+            # 没有子章节，按段落拆分
+            if not current_sub:
+                current_sub = {
+                    "number": section["number"],
+                    "title": section["title"],
+                    "full_title": section["full_title"],
+                    "content": "",
+                    "parent": section["title"]
+                }
+            current_sub["content"] += line + "\n"
+
+    if current_sub:
+        sub_sections.append(current_sub)
+
+    # 如果成功提取到子章节，返回子章节
+    if len(sub_sections) > 1:
+        for sub in sub_sections:
+            sub["content"] = sub["content"].strip()
+            sub["char_count"] = len(sub["content"])
+        print(f"[大节拆分] 按子章节拆分为 {len(sub_sections)} 个片段")
+        return sub_sections
+
+    # 没有子章节，按段落和字符数拆分
+    chunks = []
+    current_chunk = ""
+    current_count = 0
+
+    for line in lines:
+        line_count = len(line)
+        if current_count + line_count > MAX_CHUNK_CHARS and current_count > MIN_CHUNK_CHARS:
+            chunks.append({
+                "number": section["number"],
+                "title": section["title"] + f"(片段{len(chunks)+1})",
+                "full_title": section["full_title"],
+                "content": current_chunk.strip(),
+                "char_count": current_count,
+                "parent": section["title"]
+            })
+            current_chunk = line + "\n"
+            current_count = line_count
+        else:
+            current_chunk += line + "\n"
+            current_count += line_count
+
+    if current_chunk.strip():
+        chunks.append({
+            "number": section["number"],
+            "title": section["title"] + f"(片段{len(chunks)+1})",
+            "full_title": section["full_title"],
+            "content": current_chunk.strip(),
+            "char_count": current_count,
+            "parent": section["title"]
+        })
+
+    print(f"[大节拆分] 按段落拆分为 {len(chunks)} 个片段")
+    return chunks
+
+
+def smart_split_contract_with_tables(file_content: bytes, filename: str) -> list:
+    """
+    智能拆分合同（包含表格支持）
+
+    阶段1：提取内容（段落 + 表格）
+    阶段2：章节拆分
+    阶段3：语义合并
+
+    返回: [{"title": "...", "content": "...", "type": "section/table", ...}, ...]
+    """
+    from document_parser import extract_contract_with_tables
+
+    print(f"\n{'='*60}")
+    print(f"[智能拆分] 开始拆分合同：{filename}")
+    print(f"{'='*60}\n")
+
+    # 阶段1：提取内容
+    print("[阶段1] 提取合同内容（段落 + 表格）...")
+    extracted = extract_contract_with_tables(file_content, filename)
+    text = extracted["text"]
+    tables = extracted["tables"]
+
+    print(f"[阶段1] 提取文本：{len(text)} 字符，表格：{len(tables)} 个\n")
+
+    # 阶段2：拆分文本章节
+    print("[阶段2] 拆分文本章节...")
+    text_chunks = smart_split_contract(text)
+
+    # 阶段3：处理表格
+    print(f"\n[阶段3] 处理附件表格（{len(tables)} 个）...")
+
+    table_chunks = []
+    for table in tables:
+        # 判断是否是附件表格
+        is_attachment = any(kw in table["title"] for kw in ["附件", "Attachment"])
+
+        if is_attachment:
+            # 附件表格独立拆分
+            table_chunks.append({
+                "number": "附件",
+                "title": table["title"],
+                "full_title": table["title"],
+                "content": table["content"],
+                "char_count": table["char_count"],
+                "type": "table",
+                "rows": table["rows"],
+                "cols": table["cols"]
+            })
+            print(f"  [表格] {table['title']} ({table['rows']}x{table['cols']}, {table['char_count']}字符)")
+        else:
+            # 非附件表格，尝试合并到文本片段
+            # （暂时跳过，因为大部分表格都是附件）
+            pass
+
+    # 阶段4：合并小表格
+    print(f"\n[阶段4] 合并小表格...")
+    table_chunks = merge_small_tables(table_chunks)
+
+    # 最终合并所有片段
+    final_chunks = []
+    for chunk in text_chunks:
+        chunk["type"] = "section"
+        final_chunks.append(chunk)
+    for chunk in table_chunks:
+        final_chunks.append(chunk)
+
+    # 阶段5：对所有片段进行语义合并
+    print(f"\n[阶段5] 语义合并（{len(final_chunks)} 个片段）...")
+    final_chunks = semantic_merge(final_chunks)
+
+    print(f"\n{'='*60}")
+    print(f"[智能拆分] 完成！最终生成 {len(final_chunks)} 个片段")
+    print(f"{'='*60}\n")
+
+    # 打印摘要
+    for i, chunk in enumerate(final_chunks):
+        chunk_type = chunk.get("type", "section")
+        type_label = "📋 文本" if chunk_type == "section" else "📊 表格"
+        print(f"  片段{i+1}: {type_label} {chunk['title']} ({chunk.get('char_count', 0)} 字符)")
+
+    return final_chunks
+
+
+def merge_small_tables(tables: list) -> list:
+    """
+    合并小表格（字符数 < 500）
+    """
+    if not tables:
+        return tables
+
+    merged = []
+    i = 0
+
+    while i < len(tables):
+        current = tables[i].copy()
+
+        # 小表格合并
+        while i + 1 < len(tables):
+            next_table = tables[i + 1]
+
+            # 只有都是小表格才合并
+            if current["char_count"] >= 500 or next_table["char_count"] >= 500:
+                break
+
+            # 合并
+            current["content"] += "\n\n" + next_table["content"]
+            current["char_count"] += next_table["char_count"]
+            current["title"] += " + " + next_table["title"]
+            if "rows" in current:
+                current["rows"] += next_table.get("rows", 0)
+            i += 1
+
+        merged.append(current)
+        i += 1
+
+    if len(tables) != len(merged):
+        print(f"  [表格合并] {len(tables)} → {len(merged)} 个")
+
+    return merged
+
+
+def smart_split_contract(text: str) -> list:
+    """
+    智能拆分合同文本（两阶段）
+
+    阶段1：章节拆分
+      - 提取顶层章节
+      - 合并小章节
+      - 拆分大章节
+
+    阶段2：语义合并
+      - 同类型合并
+      - 互补内容合并
+      - AI 判断合并
+
+    返回: [{"title": "...", "content": "...", "char_count": 100, ...}, ...]
+    """
+    print(f"\n{'='*60}")
+    print(f"[智能拆分] 开始拆分合同，文本长度：{len(text)} 字符")
+    print(f"{'='*60}\n")
+
+    # 阶段1.1：提取顶层章节
+    print("[阶段1.1] 提取顶层章节...")
+    sections = extract_sections_from_text(text)
+
+    if not sections:
+        print("[智能拆分] 未检测到章节结构，使用传统拆分方式")
+        return split_contract_fallback(text)
+
+    # 阶段1.2：合并小章节
+    print("[阶段1.2] 合并小章节...")
+    sections = merge_small_sections(sections)
+
+    # 阶段1.3：拆分大章节
+    print("[阶段1.3] 拆分大章节...")
+    final_chunks = []
+    for section in sections:
+        if section["char_count"] > MAX_CHUNK_CHARS:
+            sub_chunks = split_large_section(section)
+            final_chunks.extend(sub_chunks)
+        else:
+            final_chunks.append(section)
+
+    # 阶段2：语义合并
+    print(f"\n[阶段2] 语义合并（{len(final_chunks)} 个片段）...")
+    final_chunks = semantic_merge(final_chunks)
+
+    print(f"\n{'='*60}")
+    print(f"[智能拆分] 完成！最终生成 {len(final_chunks)} 个片段")
+    print(f"{'='*60}\n")
+
+    # 打印摘要
+    for i, chunk in enumerate(final_chunks):
+        print(f"  片段{i+1}: {chunk['title']} ({chunk.get('char_count', 0)} 字符)")
+
+    return final_chunks
+
+
+def split_contract_fallback(text: str) -> list:
+    """
+    传统拆分方式（当无法检测章节结构时使用）
+    保留原有的分隔符逻辑
+    """
+    if len(text) <= MAX_CHUNK_CHARS_OLD:
+        print(f"[传统拆分] 文本长度 {len(text)} <= {MAX_CHUNK_CHARS_OLD}，无需切分")
+        return [{"title": "全文", "content": text, "char_count": len(text)}]
+
+    print(f"[传统拆分] 开始按分隔符切分，文本长度：{len(text)} 字符")
+
+    chunks = []
+    start = 0
+    min_segment_length = int(MAX_CHUNK_CHARS_OLD * 0.8)
+
+    # 分隔符优先级（从强到弱）
+    delimiters = ['\n\n', '\n', '。', '！', '？', '；', '.', '!', '?', ';']
+
+    while start < len(text):
+        end = start + MAX_CHUNK_CHARS_OLD
+
+        if end >= len(text):
+            chunks.append({"title": f"片段{len(chunks)+1}", "content": text[start:], "char_count": len(text[start:])})
+            break
+
+        # 寻找合适的分隔符
+        found_delimiter = False
+        for delimiter in delimiters:
+            search_start = start + min_segment_length
+            search_end = end
+            pos = text.rfind(delimiter, search_start, search_end)
+
+            if pos != -1:
+                end = pos + len(delimiter)
+                found_delimiter = True
+                break
+
+        if not found_delimiter:
+            end = start + MAX_CHUNK_CHARS_OLD
+
+        chunk = text[start:end]
+        chunks.append({"title": f"片段{len(chunks)+1}", "content": chunk, "char_count": len(chunk)})
+        print(f"[传统拆分] 生成片段 {len(chunks)}，长度：{len(chunk)} 字符")
+
+        start = end - OVERLAP_CHARS
+
+        if start >= len(text) or start <= 0:
+            break
+
+    print(f"[传统拆分] 完成，共生成 {len(chunks)} 个片段")
+    return chunks
+
+
 def split_contract(text: str) -> list:
+    """
+    智能切分合同文本（兼容接口）
+    :param text: 合同文本
+    :return: 切分后的片段列表
+    """
+    return smart_split_contract(text)
     """
     智能切分合同文本
     :param text: 合同文本
@@ -404,8 +1032,8 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
     yield rule_html
     yield "<hr style='margin: 20px 0; border: none; border-top: 1px solid #ddd;'>"
     
-    # 3. 智能切分
-    chunks = split_contract(contract_text)
+    # 3. 智能切分（包含表格）
+    chunks = smart_split_contract_with_tables(file_content, filename)
     total_chunks = len(chunks)
     
     # 如果只有一个片段，直接审核
@@ -434,16 +1062,22 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
         # 提交所有任务
         futures = []
         for i, chunk in enumerate(chunks):
-            future = executor.submit(audit_chunk, chunk, i, total_chunks)
-            futures.append((i, future))
-        
+            # 获取片段内容
+            chunk_content = chunk["content"] if isinstance(chunk, dict) else chunk
+            chunk_title = chunk.get("title", f"片段{i+1}") if isinstance(chunk, dict) else f"片段{i+1}"
+            chunk_type = chunk.get("type", "section") if isinstance(chunk, dict) else "section"
+            type_label = "📋" if chunk_type == "section" else "📊"
+
+            future = executor.submit(audit_chunk, chunk_content, i, total_chunks)
+            futures.append((i, future, chunk_title, type_label))
+
         # 按顺序收集结果
         completed_count = 0
-        for i, future in futures:
+        for i, future, chunk_title, type_label in futures:
             result = future.result()
             chunk_results.append(result)
             completed_count += 1
-            yield f"<p>第 <strong>{i+1}</strong> 个片段分析完成 ({completed_count}/{total_chunks})</p>"
+            yield f"<p>{type_label} <strong>{chunk_title}</strong> 分析完成 ({completed_count}/{total_chunks})</p>"
     
     yield "</div>"
     yield "<hr style='margin: 20px 0; border: none; border-top: 1px solid #ddd;'>"

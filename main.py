@@ -419,9 +419,10 @@ async def audit_contract_stream(
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'audit_chunk', 'chunk_index': i, 'total_chunks': total_chunks, 'message': f'正在审核第 {i+1}/{total_chunks} 个片段...'})}\n\n"
                 await asyncio.sleep(0.1)
 
-                # 构建提示词
+                # 构建提示词（chunk 现在是字典，需要提取 content）
                 from audit_engine import build_audit_prompt, call_deepseek_api
-                prompt = build_audit_prompt(chunk)
+                chunk_content = chunk["content"] if isinstance(chunk, dict) else chunk
+                prompt = build_audit_prompt(chunk_content)
                 result = call_deepseek_api(prompt)
                 chunk_results.append(result)
 
