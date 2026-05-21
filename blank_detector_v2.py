@@ -23,12 +23,15 @@ class BlankDetectorV2:
         r'\(\s*\)',                 # ( ) 只有空格
         r'（\s*待定\s*）',          # （待定）
         r'（\s*可选\s*）',          # （可选）
+        r'\s{10,}',                 # 10个以上连续空格（检测"甲方为                  项目"这种情况）
     ]
 
     # 标签模式（字段名后跟冒号或顿号）
     LABEL_PATTERNS = [
         r'([^：:、,，\s]{2,})[：:]\s*$',           # 项目地址：
         r'([^：:、,，\s]{2,})、\s*$',              # 项目地址、
+        r'甲方为\s{5,}.*?项目',                   # 甲方为[大量空格]项目
+        r'乙方为\s{5,}.*?公司',                   # 乙方为[大量空格]公司
     ]
 
     # 忽略模式（这些不算空白项）
@@ -163,6 +166,19 @@ class BlankDetectorV2:
         match = re.search(r'([^：:、,，\s]{2,})[：:、,，]?.*?(?:XXX+|_{3,}|\[\s*\]|\（\s*）)', text)
         if match:
             return match.group(1)
+
+        # 检测 "甲方为[大量空格]项目" 这种情况
+        if '甲方为' in text and '项目' in text:
+            # 提取"甲方为"和"项目"中间的内容（如果有文字的话）
+            before_project = text.split('项目')[0]
+            if '为' in before_project:
+                return before_project.split('为')[0].strip() + '为'
+
+        # 检测 "乙方为[大量空格]公司" 这种情况
+        if '乙方为' in text and '公司' in text:
+            before_company = text.split('公司')[0]
+            if '为' in before_company:
+                return before_company.split('为')[0].strip() + '为'
 
         # 尝试提取前面的文字作为字段名
         if ':' in text or '：' in text:
