@@ -11,6 +11,7 @@
 | **模板校验** | 支持上传合同模板，自动校验上传合同是否使用正确模板（可跳过） |
 | **空白检测** | 规则引擎 + AI 双重检测，精准识别合同中待填写的空白项 |
 | **风险审核** | AI 智能分析合同条款，识别潜在风险并给出修改建议 |
+| **公司验证** | 集成天眼查API，验证合同主体公司名称是否与工商信息一致 |
 | **智能切分** | 自动将长合同切分为多个片段，并发审核提升效率 |
 | **在线修改** | 直接在网页上编辑合同内��，实时保存并下载 |
 | **流式展示** | 实时显示审核进度和结果，无需等待 |
@@ -43,6 +44,7 @@ cd DocAudit
 # 创建 .env 文件，填入 DeepSeek API Key
 cat > .env << EOF
 DEEPSEEK_API_KEY=your_api_key_here
+TIANYANCHA_API_TOKEN=your_tianyancha_token_here  # 天眼查API（可选）
 EOF
 
 # 3. 启动服务
@@ -104,6 +106,8 @@ pip install -r requirements.txt
 # 创建 .env 文件
 cat > .env << EOF
 DEEPSEEK_API_KEY=your_api_key_here
+TIANYANCHA_API_TOKEN=your_tianyancha_token_here  # 天眼查API（可选，用于公司名称验证）
+ENABLE_COMPANY_VALIDATION=true  # 是否启用公司名称验证
 EOF
 
 # 6. 启动服务（测试）
@@ -222,6 +226,8 @@ DocAudit/
 ├── docx_preview.py         # 文档预览
 ├── rules.py                # 规则引擎
 ├── config.py               # 配置文件
+├── tianyancha_client.py    # 天眼查API客户端
+├── company_validator.py    # 公司名称验证器
 ├── requirements.txt        # 依赖列表
 ├── Dockerfile              # Docker 镜像
 ├── docker-compose.yml      # Docker 编排
@@ -229,6 +235,8 @@ DocAudit/
 │   ├── index.html         # 前端页面
 │   └── contract_templates/ # 合同模板目录
 ├── test/                   # 测试文档
+├── docs/                   # 文档目录
+│   └── TIANYANCHA_SETUP.md # 天眼查API配置说明
 └── temp/                   # 临时文件目录
 ```
 
