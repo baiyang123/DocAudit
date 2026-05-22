@@ -582,6 +582,30 @@
             background: #f8d7da;
             color: #721c24;
         }
+        .audit-item.pass .audit-item-badge {
+            background: #d4edda;
+            color: #155724;
+        }
+        .audit-item.warning .audit-item-badge {
+            background: #fff3cd;
+            color: #856404;
+        }
+        .audit-item.skipped .audit-item-badge {
+            background: #e9ecef;
+            color: #6c757d;
+        }
+        .audit-item.pass {
+            border-left: 4px solid #27ae60;
+            background: #f0fdf4;
+        }
+        .audit-item.warning {
+            border-left: 4px solid #f39c12;
+            background: #fefce8;
+        }
+        .audit-item.skipped {
+            border-left: 4px solid #95a5a6;
+            background: #f8f9fa;
+        }
         .audit-item-description {
             color: #555;
             font-size: 0.9rem;
@@ -797,6 +821,9 @@
                                 <button class="tab-button" onclick="switchTab('risks')">
                                     ⚠️ 风险提示 <span id="riskCount">(0)</span>
                                 </button>
+                                <button class="tab-button" onclick="switchTab('company')">
+                                    🏢 公司验证 <span id="companyCount">(0)</span>
+                                </button>
                                 <button class="tab-button" onclick="switchTab('summary')">
                                     📋 总体意见
                                 </button>
@@ -812,6 +839,13 @@
                             <!-- 风险项Tab -->
                             <div id="tab-risks" class="tab-content">
                                 <div id="risksList">
+                                    <p style="color: #999; text-align: center; padding: 2rem;">加载中...</p>
+                                </div>
+                            </div>
+
+                            <!-- 公司验证Tab -->
+                            <div id="tab-company" class="tab-content">
+                                <div id="companyList">
                                     <p style="color: #999; text-align: center; padding: 2rem;">加载中...</p>
                                 </div>
                             </div>
@@ -1147,6 +1181,20 @@
                     state.blanks = data.blanks || [];
                     break;
 
+                case 'company_validation':
+                    if (data.skipped) {
+                        updateProgressStatus('company_validation', 'completed', '跳过 - ' + data.message);
+                        state.companyValidation = { skipped: true, results: [] };
+                    } else {
+                        const results = Array.isArray(data.results) ? data.results : [];
+                        const passed = results.filter(r => r.status === 'pass').length;
+                        const failed = results.filter(r => r.status === 'fail').length;
+                        const warning = results.filter(r => r.status === 'warning').length;
+                        updateProgressStatus('company_validation', 'completed', `验证完成: 通过${passed} 失败${failed} 警告${warning}`);
+                        state.companyValidation = data;
+                    }
+                    break;
+
                 case 'extract_text_complete':
                     updateProgressStatus('extract_text', 'completed', data.message || '文本提取完成');
                     updateProgressStatus('rule_audit', 'active', '正在执行规则审核...');
@@ -1246,6 +1294,7 @@
             // 渲染各个Tab
             renderBlanksList();
             renderRisksList();
+            renderCompanyList();
             renderSummary();
 
             // 加载文档预览
@@ -1453,6 +1502,165 @@
                     </div>
                 `;
             }).join('');
+        }
+
+        // 渲染公司验证列表
+        function renderCompanyList() {
+            const container = document.getElementById('companyList');
+            const countEl = document.getElementById('companyCount');
+            if (!container) return;
+
+            const validation = state.companyValidation;
+
+            // 确保results是数组
+            let results = [];
+            if (validation && validation.results) {
+                if (Array.isArray(validation.results)) {
+                    results = validation.results;
+                } else if (typeof validation.results === 'object') {
+                    // 如果results是对象，尝试获取其中的数组
+                    // 后端返回格式: { results: { summary: {}, results: [], issues: [] } }
+                    results = validation.results.results || validation.results.items || validation.results.data || [];
+                }
+            }
+
+            countEl.textContent = `(${results.length})`;
+
+            // 如果跳过或没有结果
+            if (validation?.skipped) {
+                container.innerHTML = `
+                    <div style="text-align: center; padding: 2rem; color: #999;">
+                        <div style="font-size: 48px;">⏭️</div>
+                        <p>公司验证已跳过</p>
+                        <p style="font-size: 0.85rem;">${validation.message || '未启用公司名称验证'}</p>
+                    </div>
+                `;
+                return;
+            }
+
+            if (results.length === 0) {
+                container.innerHTML = `
+                    <div style="text-align: center; padding: 2rem; color: #999;">
+                        <div style="font-size: 48px;">🏢</div>
+                        <p>未检测到合同主体信息</p>
+                    </div>
+                `;
+                return;
+            }
+
+            // 统计结果（确保results是数组）
+            const passed = Array.isArray(results) ? results.filter(r => r.status === 'pass').length : 0;
+            const failed = Array.isArray(results) ? results.filter(r => r.status === 'fail').length : 0;
+            const warning = Array.isArray(results) ? results.filter(r => r.status === 'warning').length : 0;
+            const skipped = Array.isArray(results) ? results.filter(r => r.skip).length : 0;
+
+            // 显示汇总
+            let summaryHtml = `
+                <div style="padding: 1rem; margin-bottom: 1rem; background: #f8f9fa; border-radius: 8px;">
+                    <div style="display: flex; justify-content: space-around; text-align: center;">
+                        <div>
+                            <div style="font-size: 24px; color: #27ae60;">${passed}</div>
+                            <div style="font-size: 0.85rem; color: #666;">通过</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 24px; color: #e74c3c;">${failed}</div>
+                            <div style="font-size: 0.85rem; color: #666;">失败</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 24px; color: #f39c12;">${warning}</div>
+                            <div style="font-size: 0.85rem; color: #666;">警告</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 24px; color: #95a5a6;">${skipped}</div>
+                            <div style="font-size: 0.85rem; color: #666;">跳过</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // 渲染每个公司的验证结果
+            const itemsHtml = Array.isArray(results) ? results.map((result, idx) => {
+                const status = result.status;
+                let statusClass, statusIcon, statusText, bgClass;
+
+                if (result.skip) {
+                    statusClass = 'skipped';
+                    statusIcon = '⏭️';
+                    statusText = '跳过';
+                    bgClass = '#f8f9fa';
+                } else if (status === 'pass') {
+                    statusClass = 'pass';
+                    statusIcon = '✅';
+                    statusText = '通过';
+                    bgClass = '#d4edda';
+                } else if (status === 'warning') {
+                    statusClass = 'warning';
+                    statusIcon = '⚠️';
+                    statusText = '警告';
+                    bgClass = '#fff3cd';
+                } else {
+                    statusClass = 'fail';
+                    statusIcon = '❌';
+                    statusText = '失败';
+                    bgClass = '#f8d7da';
+                }
+
+                return `
+                    <div class="audit-item ${statusClass}" style="background: ${bgClass}; border-left-color: ${
+                        statusClass === 'pass' ? '#27ae60' :
+                        statusClass === 'warning' ? '#f39c12' :
+                        statusClass === 'skipped' ? '#95a5a6' : '#e74c3c'
+                    };">
+                        <div class="audit-item-header">
+                            <span class="audit-item-title">${result.party_type || '合同主体'}</span>
+                            <span class="audit-item-badge" style="background: ${
+                                statusClass === 'pass' ? '#27ae60' :
+                                statusClass === 'warning' ? '#f39c12' :
+                                statusClass === 'skipped' ? '#95a5a6' : '#e74c3c'
+                            }; color: white;">${statusIcon} ${statusText}</span>
+                        </div>
+
+                        <div style="margin: 0.5rem 0;">
+                            <div style="font-size: 0.9rem; color: #555;">
+                                <strong>合同名称：</strong>${result.contract_name || '-'}
+                            </div>
+                        </div>
+
+                        ${result.official_name ? `
+                            <div style="margin: 0.5rem 0; padding: 0.5rem; background: white; border-radius: 4px;">
+                                <strong style="color: #27ae60;">📋 工商注册名称：</strong>${result.official_name}
+                            </div>
+                        ` : ''}
+
+                        ${result.reason ? `
+                            <div style="margin: 0.5rem 0; font-size: 0.9rem; color: #666;">
+                                <strong>💡 说明：</strong>${result.reason}
+                            </div>
+                        ` : ''}
+
+                        ${result.suggestion ? `
+                            <div style="margin: 0.5rem 0; padding: 0.5rem; background: #e8f5e9; border-radius: 4px;">
+                                <strong style="color: #27ae60;">📝 建议：</strong>${result.suggestion}
+                            </div>
+                        ` : ''}
+
+                        ${result.company_info && result.company_info.legal_person ? `
+                            <div style="margin-top: 0.5rem; font-size: 0.85rem; color: #666;">
+                                <span>👤 法人：${result.company_info.legal_person}</span>
+                                ${result.company_info.reg_status ? `<span style="margin-left: 1rem;">📊 状态：${result.company_info.reg_status}</span>` : ''}
+                            </div>
+                        ` : ''}
+
+                        ${result.location ? `
+                            <div class="audit-item-location">
+                                <span>📍 ${result.location}</span>
+                            </div>
+                        ` : ''}
+                    </div>
+                `;
+            }).join('') : '<p style="color: #999; text-align: center; padding: 1rem;">无公司验证数据</p>';
+
+            container.innerHTML = summaryHtml + itemsHtml;
         }
 
         // 渲染风险项列表

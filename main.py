@@ -17,6 +17,8 @@ from template_validator import TemplateValidator
 from blank_detector_v2 import blank_detector_v2
 from docx_preview import DocxPreview
 from document_editor import document_editor
+from company_validator import CompanyValidator
+from config import TIANYANCHA_API_TOKEN, ENABLE_COMPANY_VALIDATION, SKIP_LIANDONG_VALIDATION
 
 app = FastAPI()
 
@@ -225,7 +227,8 @@ async def audit_contract_new(
         "filename": file.filename,
         "sections": [],
         "blanks": [],
-        "template_validation": None
+        "template_validation": None,
+        "company_validation": None
     }
 
     # 1. 模板校验（如果选择了模板）
@@ -245,7 +248,23 @@ async def audit_contract_new(
         except Exception as e:
             print(f"[API] 模板校验出错: {e}")
 
-    # 2. 空白检测（规则 + AI 筛选）
+    # 2. 公司名称验证（天眼查）
+    if ENABLE_COMPANY_VALIDATION and can_edit:
+        try:
+            validator = CompanyValidator(api_token=TIANYANCHA_API_TOKEN)
+            validation_result = validator.validate_contract(content, file.filename, skip_liandong=SKIP_LIANDONG_VALIDATION)
+
+            result["company_validation"] = {
+                "summary": validation_result.get("summary", {}),
+                "results": validation_result.get("results", []),
+                "issues": validation_result.get("issues", [])
+            }
+
+            print(f"[API] 公司名称验证完成: {result['company_validation']['summary']}")
+        except Exception as e:
+            print(f"[API] 公司名称验证出错: {e}")
+
+    # 3. 空白检测（规则 + AI 筛选）
     if can_edit:
         try:
             contract_type = "保安服务合同" if "保安" in file.filename else "物业服务合同" if "物业" in file.filename else ""
@@ -285,7 +304,7 @@ async def audit_contract_new(
             except Exception as e2:
                 print(f"[API] 备用空白检测也出错: {e2}")
 
-    # 3. LLM审核
+    # 4. LLM审核
     try:
         # 使用现有的流式审核接口
         print("[API] 开始LLM审核...")
@@ -558,6 +577,45 @@ async def audit_contract_stream(
                 await asyncio.sleep(0.1)
             except Exception as e:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': f'规则审核出错: {str(e)}'})}\n\n"
+
+            # 4.5. 公司名称验证（天眼查）
+            company_validation_results = None
+            if ENABLE_COMPANY_VALIDATION and can_edit:
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'company_validation', 'message': '正在验证合同主体工商信息...'})}\n\n"
+                await asyncio.sleep(0.1)
+                try:
+                    validator = CompanyValidator(api_token=TIANYANCHA_API_TOKEN)
+                    validation_result = validator.validate_contract(content, filename, skip_liandong=SKIP_LIANDONG_VALIDATION)
+
+                    # 格式化输出
+                    company_validation_results = {
+                        "summary": validation_result.get("summary", {}),
+                        "results": validation_result.get("results", []),
+                        "issues": validation_result.get("issues", [])
+                    }
+
+                    yield f"data: {json.dumps({'type': 'company_validation', 'results': company_validation_results})}\n\n"
+                    await asyncio.sleep(0.1)
+
+                    # 如果有严重问题，添加警告
+                    if company_validation_results["issues"]:
+                        high_issues = [i for i in company_validation_results["issues"] if i.get("level") == "high"]
+                        if high_issues:
+                            issue_names = [i.get("contract_name", "") for i in high_issues]
+                            separator = "、"
+                            names_str = separator.join(issue_names)
+                            yield f"data: {json.dumps({'type': 'warning', 'message': f'发现以下公司名称可能存在错误: {names_str}'})}\n\n"
+
+                except Exception as e:
+                    print(f"[API] 公司名称验证出错: {e}")
+                    import traceback
+                    traceback.print_exc()
+                    yield f"data: {json.dumps({'type': 'progress', 'step': 'company_validation', 'message': f'公司验证出错: {str(e)}'})}\n\n"
+            else:
+                # 跳过公司验证
+                skip_reason = "配置已禁用" if not ENABLE_COMPANY_VALIDATION else "文件格式不支持"
+                yield f"data: {json.dumps({'type': 'company_validation', 'skipped': True, 'message': f'跳过公司验证: {skip_reason}'})}\n\n"
+                await asyncio.sleep(0.1)
 
             # 5. 智能切分和空白项检测（规则 + AI）
             yield f"data: {json.dumps({'type': 'progress', 'step': 'split_and_detect', 'message': '正在检测空白项...'})}\n\n"
