@@ -1207,8 +1207,9 @@
             // 保存文件
             state.uploadedFile = file;
 
-            // 隐藏上传区域，显示进度区域
+            // 隐藏上传区域和旧的结果区域，显示进度区域
             document.getElementById('uploadSection').classList.add('hidden');
+            document.getElementById('auditResultSection').classList.add('hidden');
             document.getElementById('auditProgress').classList.remove('hidden');
             document.getElementById('step2Title').textContent = '审核中...';
 
@@ -1447,6 +1448,9 @@
                 readonlyNotice.classList.add('hidden');
                 downloadBtn.classList.remove('hidden');
             }
+
+            // 隐藏模板不匹配提示（如果之前显示过）
+            document.getElementById('templateMismatchAction').classList.add('hidden');
 
             // 显示模板校验结果（如果之前通过了）
             const validationResult = document.getElementById('validationResult');
@@ -2424,6 +2428,10 @@
             document.getElementById('summaryContent').innerHTML = '';
             document.getElementById('documentPreview').innerHTML = '';
 
+            // 重置提示框
+            document.getElementById('templateMismatchAction').classList.add('hidden');
+            document.getElementById('validationResult').innerHTML = '';
+
             // 恢复到模板模式
             selectAuditMode('template');
 
@@ -2448,6 +2456,9 @@
             document.getElementById('risksList').innerHTML = '';
             document.getElementById('summaryContent').innerHTML = '';
             document.getElementById('documentPreview').innerHTML = '';
+            // 重置提示框
+            document.getElementById('templateMismatchAction').classList.add('hidden');
+            document.getElementById('validationResult').innerHTML = '';
         };
 
         document.getElementById('downloadBtn').onclick = () => {
