@@ -208,12 +208,24 @@ async def validate_template(
 @app.post("/api/audit")
 async def audit_contract_new(
     file: UploadFile = File(...),
-    template_path: Optional[str] = Form(None)
+    template_path: Optional[str] = Form(None),
+    contract_category: Optional[str] = Form(None)
 ):
     """
     新的审核接口 - 支持空白检测、分段审核、位置标记
+
+    参数:
+    - file: 上传的合同文件
+    - template_path: 模板路径（可选，用于模板校验和推断规则分类）
+    - contract_category: 合同分类（可选，直接指定规则分类，如"厂房定制类"、"物业类"、"保安类"）
+                       当指定此项时，可独立于模板使用规则审核
     """
-    print(f"\n[API] 收到审核请求：{file.filename}, 模板: {template_path}")
+    print(f"\n[API] 收到审核请求：{file.filename}, 模板: {template_path}, 分类: {contract_category}")
+
+    # 确定使用的规则分类
+    final_category = contract_category if contract_category else None
+    if final_category:
+        print(f"[API] 使用指定的合同分类: {final_category}")
 
     content = await file.read()
     ext = file.filename.split(".")[-1].lower()
@@ -503,16 +515,49 @@ async def detect_blanks_v4(
 @app.post("/api/audit/stream")
 async def audit_contract_stream(
     file: UploadFile = File(...),
-    template_path: Optional[str] = Form(None)
+    template_path: Optional[str] = Form(None),
+    contract_category: Optional[str] = Form(None)
 ):
     """
     流式审核接口 - 返回JSON格式的进度更新
+
+    参数:
+    - file: 上传的合同文件
+    - template_path: 模板路径（可选，用于模板校验和推断规则分类）
+    - contract_category: 合同分类（可选，直接指定规则分类，如"厂房定制类"、"物业类"、"保安类"）
+                       当指定此项时，可独立于模板使用规则审核
     """
-    print(f"\n[API] 收到流式审核请求：{file.filename}, 模板: {template_path}")
+    print(f"\n[API] 收到流式审核请求：{file.filename}, 模板: {template_path}, 分类: {contract_category}")
 
     import json
     from document_parser import extract_contract_text
     from rules import run_rule_audit
+
+    # 确定使用的规则分类
+    # 优先级：contract_category参数 > 从template_path提取 > None(使用默认规则)
+    final_category = None
+
+    if contract_category:
+        # 直接使用指定的分类
+        final_category = contract_category
+        print(f"[API] 使用指定的合同分类: {final_category}")
+    elif template_path:
+        # 从模板路径中提取分类
+        # template_path 格式: "分类名/文件名.docx"
+        parts = template_path.split('/')
+        if len(parts) > 0:
+            extracted_category = parts[0]
+            # 映射到规则文件名
+            category_map = {
+                '厂房定制类': '厂房定制类',
+                '物业类': '物业类',
+                '保安类': '保安类'
+            }
+            final_category = category_map.get(extracted_category, extracted_category)
+            print(f"[API] 从模板路径提取合同分类: {final_category}")
+
+    if final_category:
+        print(f"[API] 将使用规则分类: {final_category}")
 
     # 先读取文件内容
     content = await file.read()
@@ -572,8 +617,8 @@ async def audit_contract_stream(
             yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': '正在执行规则审核...'})}\n\n"
             await asyncio.sleep(0.1)
             try:
-                rule_results = run_rule_audit(contract_text)
-                yield f"data: {json.dumps({'type': 'rule_audit', 'results': rule_results, 'count': len(rule_results)})}\n\n"
+                rule_results = run_rule_audit(contract_text, category=final_category)
+                yield f"data: {json.dumps({'type': 'rule_audit', 'results': rule_results, 'count': len(rule_results), 'category': final_category or '默认'})}\n\n"
                 await asyncio.sleep(0.1)
             except Exception as e:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': f'规则审核出错: {str(e)}'})}\n\n"
@@ -694,8 +739,8 @@ async def audit_contract_stream(
                 print(f"[并发审核] 片段 {index+1} 完成 - 耗时: {chunk_elapsed:.2f}秒")
                 return index, result, chunk_title
 
-            # 使用线程池并发审核（最多4个并发）
-            max_workers = min(total_chunks, 4)
+            # 使用线程池并发审核（最多10个并发）
+            max_workers = min(total_chunks, 10)
             print(f"[并发审核] 启动 {max_workers} 个工作线程，共 {total_chunks} 个任务")
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="audit") as executor:

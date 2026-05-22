@@ -726,6 +726,36 @@
             padding-bottom: 0.5rem;
             border-bottom: 2px solid #3498db;
         }
+
+        /* 规则分类卡片样式 */
+        .rule-category-card {
+            transition: all 0.2s;
+        }
+        .rule-category-card:hover {
+            border-color: #3498db !important;
+            box-shadow: 0 4px 12px rgba(52, 152, 219, 0.15);
+            transform: translateY(-2px);
+        }
+        .rule-category-card.selected {
+            border-color: #27ae60 !important;
+            background: #e8f5e9 !important;
+            box-shadow: 0 4px 12px rgba(39, 174, 96, 0.2);
+        }
+        .rule-category-card.selected::after {
+            content: '✓';
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: #27ae60;
+            color: white;
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+        }
     </style>
 </head>
 <body>
@@ -741,32 +771,82 @@
             <div class="step" id="step3-indicator" onclick="goToStep(3)">3. 完成审核</div>
         </div>
 
-        <!-- Step 1: 选择模板 -->
+        <!-- Step 1: 选择模板/规则 -->
         <div class="main-content" id="step1">
             <div class="card">
-                <h2>选择合同模板</h2>
-                <p>请选择对应的合同模板，系统将校验上传的合同是否使用了正确的模板。</p>
-                <p style="color: #666; font-size: 0.9rem;">💡 如果您不需要模板校验，可以直接<a href="#" onclick="skipTemplateSelection(); return false;" style="color: #3498db;">跳过此步骤上传合同</a>。</p>
+                <h2>选择审核方式</h2>
+                <p>请选择您要使用的审核方式，系统将根据您的选择进行相应的审核。</p>
 
-                <div id="templateSelectArea" class="hidden">
-                    <div class="template-select-area">
-                        <div class="template-sidebar">
-                            <label>选择分类</label>
-                            <select id="categorySelect" onchange="filterTemplates()">
-                                <option value="">全部分类</option>
-                            </select>
-                        </div>
-                        <div class="template-list" id="templateList">
-                            <div style="text-align: center; padding: 2rem; color: #999;">
-                                请先选择分类
+                <!-- 审核方式选择 -->
+                <div style="display: flex; gap: 1rem; margin-bottom: 2rem;">
+                    <button id="modeTemplate" class="tab-button" onclick="selectAuditMode('template')" style="flex: 1; padding: 1rem; border-radius: 8px; border: 2px solid #3498db; background: #3498db; color: white; cursor: pointer; font-size: 1rem;">
+                        📋 使用模板审核
+                    </button>
+                    <button id="modeRule" class="tab-button" onclick="selectAuditMode('rule')" style="flex: 1; padding: 1rem; border-radius: 8px; border: 2px solid #e9ecef; background: #f8f9fa; color: #666; cursor: pointer; font-size: 1rem;">
+                        ⚖️ 仅规则审核
+                    </button>
+                </div>
+
+                <!-- 模板模式内容 -->
+                <div id="templateModeContent">
+                    <h3 style="margin-top: 0;">选择合同模板</h3>
+                    <p>选择对应的合同模板，系统将校验上传的合同是否使用了正确的模板，并应用对应分类的规则。</p>
+
+                    <div id="templateSelectArea" class="hidden">
+                        <div class="template-select-area">
+                            <div class="template-sidebar">
+                                <label>选择分类</label>
+                                <select id="categorySelect" onchange="filterTemplates()">
+                                    <option value="">全部分类</option>
+                                </select>
+                            </div>
+                            <div class="template-list" id="templateList">
+                                <div style="text-align: center; padding: 2rem; color: #999;">
+                                    请先选择分类
+                                </div>
                             </div>
                         </div>
                     </div>
+
+                    <div id="templateLoading" style="text-align: center; padding: 3rem;">
+                        <div class="spinner"></div>
+                        <p>加载模板列表中...</p>
+                    </div>
                 </div>
 
-                <div id="templateLoading" style="text-align: center; padding: 3rem;">
-                    <div class="spinner"></div>
-                    <p>加载模板列表中...</p>
+                <!-- 规则模式内容 -->
+                <div id="ruleModeContent" class="hidden">
+                    <h3 style="margin-top: 0;">选择规则分类</h3>
+                    <p>选择合同对应的规则分类，系统将跳过模板校验，仅使用所选规则进行审核。</p>
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem; margin-top: 1.5rem;">
+                        <div class="rule-category-card" onclick="selectRuleCategory('厂房定制类')" style="border: 2px solid #e9ecef; border-radius: 12px; padding: 1.5rem; text-align: center; cursor: pointer; transition: all 0.2s; background: white;">
+                            <div style="font-size: 36px; margin-bottom: 0.5rem;">🏭</div>
+                            <div style="font-weight: 600; color: #2c3e50;">厂房定制类</div>
+                            <div style="font-size: 0.85rem; color: #999; margin-top: 0.5rem;">厂房定制/销售合同、补充协议</div>
+                        </div>
+
+                        <div class="rule-category-card" onclick="selectRuleCategory('物业类')" style="border: 2px solid #e9ecef; border-radius: 12px; padding: 1.5rem; text-align: center; cursor: pointer; transition: all 0.2s; background: white;">
+                            <div style="font-size: 36px; margin-bottom: 0.5rem;">🧹</div>
+                            <div style="font-weight: 600; color: #2c3e50;">物业类</div>
+                            <div style="font-size: 0.85rem; color: #999; margin-top: 0.5rem;">物业服务合同、补充协议</div>
+                        </div>
+
+                        <div class="rule-category-card" onclick="selectRuleCategory('保安类')" style="border: 2px solid #e9ecef; border-radius: 12px; padding: 1.5rem; text-align: center; cursor: pointer; transition: all 0.2s; background: white;">
+                            <div style="font-size: 36px; margin-bottom: 0.5rem;">🛡️</div>
+                            <div style="font-weight: 600; color: #2c3e50;">保安类</div>
+                            <div style="font-size: 0.85rem; color: #999; margin-top: 0.5rem;">保安服务合同、补充协议</div>
+                        </div>
+                    </div>
+
+                    <div id="selectedRuleCategory" style="margin-top: 1.5rem; padding: 1rem; background: #e8f5e9; border-radius: 8px; text-align: center; display: none;">
+                        <span style="color: #27ae60; font-weight: 600;">✅ 已选择规则分类：</span>
+                        <span id="selectedRuleCategoryName" style="color: #2c3e50; font-weight: 600;"></span>
+                    </div>
+
+                    <div style="text-align: center; margin-top: 2rem;">
+                        <button class="btn-primary" onclick="confirmRuleCategory()">确认并继续</button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -897,7 +977,9 @@
     <script>
         // 全局状态
         const state = {
+            auditMode: 'template', // 'template' 或 'rule'
             selectedTemplate: null,
+            selectedRuleCategory: null,
             uploadedFile: null,
             auditResult: null,
             sessionId: null,
@@ -905,6 +987,81 @@
             allTemplates: [],
             currentStep: 1
         };
+
+        // 选择审核模式
+        function selectAuditMode(mode) {
+            state.auditMode = mode;
+
+            const templateBtn = document.getElementById('modeTemplate');
+            const ruleBtn = document.getElementById('modeRule');
+            const templateContent = document.getElementById('templateModeContent');
+            const ruleContent = document.getElementById('ruleModeContent');
+
+            if (mode === 'template') {
+                // 更新按钮样式
+                templateBtn.style.background = '#3498db';
+                templateBtn.style.color = 'white';
+                templateBtn.style.borderColor = '#3498db';
+                ruleBtn.style.background = '#f8f9fa';
+                ruleBtn.style.color = '#666';
+                ruleBtn.style.borderColor = '#e9ecef';
+
+                // 显示对应内容
+                templateContent.classList.remove('hidden');
+                ruleContent.classList.add('hidden');
+
+                // 加载模板列表（如果还没加载）
+                if (state.allTemplates.length === 0) {
+                    loadTemplates();
+                }
+            } else {
+                // 更新按钮样式
+                ruleBtn.style.background = '#27ae60';
+                ruleBtn.style.color = 'white';
+                ruleBtn.style.borderColor = '#27ae60';
+                templateBtn.style.background = '#f8f9fa';
+                templateBtn.style.color = '#666';
+                templateBtn.style.borderColor = '#e9ecef';
+
+                // 显示对应内容
+                ruleContent.classList.remove('hidden');
+                templateContent.classList.add('hidden');
+            }
+        }
+
+        // 选择规则分类
+        function selectRuleCategory(category) {
+            state.selectedRuleCategory = category;
+
+            // 更新卡片样式
+            document.querySelectorAll('.rule-category-card').forEach(card => {
+                card.classList.remove('selected');
+                if (card.textContent.includes(category)) {
+                    card.classList.add('selected');
+                    // 添加绝对定位以便显示选中标记
+                    card.style.position = 'relative';
+                }
+            });
+
+            // 显示已选择提示
+            document.getElementById('selectedRuleCategory').style.display = 'block';
+            document.getElementById('selectedRuleCategoryName').textContent = category;
+        }
+
+        // 确认规则分类选择并继续
+        function confirmRuleCategory() {
+            if (!state.selectedRuleCategory) {
+                alert('请先选择一个规则分类');
+                return;
+            }
+
+            // 更新显示
+            document.getElementById('selectedTemplateName').textContent =
+                `规则审核 - ${state.selectedRuleCategory}`;
+
+            // 跳转到下一步
+            goToStep(2);
+        }
 
         // 加载模板列表
         async function loadTemplates() {
@@ -986,10 +1143,12 @@
             goToStep(2);
         }
 
-        // 跳过模板选择
+        // 跳过模板选择（保留此函数以兼容旧代码，但现在推荐使用规则模式）
         function skipTemplateSelection() {
             state.selectedTemplate = null;
-            document.getElementById('selectedTemplateName').textContent = '未选择（跳过模板校验）';
+            state.auditMode = 'rule';
+            state.selectedRuleCategory = null; // 使用默认规则
+            document.getElementById('selectedTemplateName').textContent = '未选择（默认规则）';
             goToStep(2);
         }
 
@@ -1059,9 +1218,16 @@
             // 使用流式API
             const formData = new FormData();
             formData.append('file', file);
-            if (state.selectedTemplate) {
+
+            // 根据审核模式添加不同的参数
+            if (state.auditMode === 'template' && state.selectedTemplate) {
+                // 模板模式：传递模板路径
                 formData.append('template_path', state.selectedTemplate.id);
+            } else if (state.auditMode === 'rule' && state.selectedRuleCategory) {
+                // 规则模式：传递规则分类
+                formData.append('contract_category', state.selectedRuleCategory);
             }
+            // 如果都没选，则使用默认规则
 
             try {
                 const response = await fetch('/api/audit/stream', {
@@ -2134,13 +2300,14 @@
         document.getElementById('saveEdit').onclick = saveEdit;
 
         document.getElementById('backToStep1').onclick = () => {
-            // 重置所有状态（回到步骤1重新选择模板）
+            // 重置所有状态（回到步骤1重新选择模板/规则）
             state.uploadedFile = null;
             state.auditResult = null;
             state.auditResultText = null;
             state.sessionId = null;
             state.blanks = [];
-            state.selectedTemplate = null;  // 清空模板选择
+            state.selectedTemplate = null;
+            state.selectedRuleCategory = null;
             state.currentStep = 1;
 
             // 重置UI显示
@@ -2150,17 +2317,27 @@
             document.getElementById('auditResultSection').classList.add('hidden');
             document.getElementById('fileInput').value = '';
 
+            // 重置规则分类选择
+            document.querySelectorAll('.rule-category-card').forEach(card => {
+                card.classList.remove('selected');
+                card.style.position = '';
+            });
+            document.getElementById('selectedRuleCategory').style.display = 'none';
+
             // 清空结果显示
             document.getElementById('blanksList').innerHTML = '';
             document.getElementById('risksList').innerHTML = '';
             document.getElementById('summaryContent').innerHTML = '';
             document.getElementById('documentPreview').innerHTML = '';
 
+            // 恢复到模板模式
+            selectAuditMode('template');
+
             goToStep(1);
         };
 
         document.getElementById('reuploadBtn').onclick = () => {
-            // 重置上传界面
+            // 重置上传界面（保持在当前审核模式下）
             document.getElementById('uploadSection').classList.remove('hidden');
             document.getElementById('auditProgress').classList.add('hidden');
             document.getElementById('auditResultSection').classList.add('hidden');
@@ -2172,7 +2349,6 @@
             state.auditResult = null;
             state.auditResultText = null;
             state.blanks = [];
-            state.selectedTemplate = null;
             // 清空结果显示
             document.getElementById('blanksList').innerHTML = '';
             document.getElementById('risksList').innerHTML = '';

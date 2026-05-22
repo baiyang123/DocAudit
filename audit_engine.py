@@ -995,7 +995,7 @@ def call_deepseek_api(prompt: str) -> str:
             {"role": "system", "content": "你是一个专业的法务审核助手，擅长合同风险分析和给出修改建议。"},
             {"role": "user", "content": prompt}
         ],
-        "temperature": 0.3,
+        "temperature": 0.1,
         "stream": False
     }
 
@@ -1052,7 +1052,7 @@ def call_deepseek_api_stream(prompt: str):
             {"role": "system", "content": "你是一个专业的法务审核助手，擅长合同风险分析和给出修改建议。"},
             {"role": "user", "content": prompt}
         ],
-        "temperature": 0.3,
+        "temperature": 0.1,
         "stream": True
     }
 
