@@ -2108,11 +2108,58 @@
                     return;
                 }
 
-                // 优先使用 location.field，其次从描述中提取
+                // 优先使用 location.field，其次从 current 内容中提取，最后从描述中提取
                 let keyword = loc.field || '';
-                if (!keyword) {
-                    const keywordMatch = blank.description.match(/^([^：:（]+)[：:（]/);
-                    keyword = keywordMatch ? keywordMatch[1].trim() : blank.description.split(/[：:（]/)[0];
+                if (!keyword || keyword === '未知字段') {
+                    // 尝试从 current 内容中提取关键词
+                    if (loc.current && loc.current.trim()) {
+                        const currentText = loc.current.trim();
+                        // 对于日期格式，用"年"作为搜索关键词
+                        if (currentText.includes('年') && currentText.includes('月')) {
+                            keyword = '年';
+                        }
+                        // 对于下划线，用附近的文字
+                        else if (currentText.includes('___')) {
+                            // 从描述中提取
+                            const keywordMatch = blank.description.match(/^([^（:]+)[（:]/);
+                            keyword = keywordMatch ? keywordMatch[1].trim() : '';
+                        }
+                        // 否则使用第一个有意义的字符
+                        else {
+                            // 取前5个字符作为搜索关键词
+                            keyword = currentText.substring(0, 5);
+                        }
+                    }
+                }
+
+                // 如果还是没有，从描述中提取
+                if (!keyword || keyword === '未知字段') {
+                    const keywordMatch = blank.description.match(/^([^（:]+)[（:]/);
+                    keyword = keywordMatch ? keywordMatch[1].trim() : blank.description.split(/[（:]/)[0];
+                }
+
+                // 尝试从 position 中提取行号（即使没有关键词也可以用行号定位）
+                let targetIndex = -1;
+                const positionMatch = loc.position?.match(/第(\d+)行/);
+                if (positionMatch) {
+                    targetIndex = parseInt(positionMatch[1]) - 1; // 转换为0-based索引
+                }
+
+                // 如果有行号但没有有效关键词，尝试直接按行号定位
+                if (targetIndex >= 0 && (!keyword || keyword === '未知字段')) {
+                    const targetElement = previewContainer.querySelector(`[data-index="${targetIndex}"]`);
+                    if (targetElement) {
+                        targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        targetElement.classList.add('editing');
+                        setTimeout(() => targetElement.classList.remove('editing'), 3000);
+
+                        const toast = document.createElement('div');
+                        toast.style.cssText = 'position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #4CAF50; color: white; padding: 12px 24px; border-radius: 8px; z-index: 9999; box-shadow: 0 4px 12px rgba(0,0,0,0.2);';
+                        toast.textContent = `已定位到第${targetIndex + 1}行`;
+                        document.body.appendChild(toast);
+                        setTimeout(() => toast.remove(), 2000);
+                        return;
+                    }
                 }
 
                 if (!keyword || keyword === '未知字段') {
@@ -2120,30 +2167,77 @@
                     return;
                 }
 
-                // 在预览中搜索关键字
+                // 收集所有包含关键词的候选元素
+                const candidates = [];
                 const walker = document.createTreeWalker(
                     previewContainer,
                     NodeFilter.SHOW_TEXT,
                     null
                 );
 
-                let foundNode = null;
                 let currentNode;
-
                 while (currentNode = walker.nextNode()) {
                     if (currentNode.textContent.includes(keyword)) {
                         const parentElement = currentNode.parentElement;
                         if (parentElement && previewContainer.contains(parentElement)) {
-                            foundNode = parentElement;
-                            break;
+                            // 检查是否有 data-index 属性
+                            const dataIndex = parentElement.getAttribute('data-index');
+                            if (dataIndex !== null) {
+                                candidates.push({
+                                    element: parentElement,
+                                    index: parseInt(dataIndex)
+                                });
+                            }
                         }
                     }
                 }
 
-                if (foundNode) {
-                    foundNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    foundNode.classList.add('editing');
-                    setTimeout(() => foundNode.classList.remove('editing'), 3000);
+                let foundElement = null;
+
+                // 优先选择行号匹配的元素
+                if (targetIndex >= 0) {
+                    const exactMatch = candidates.find(c => c.index === targetIndex);
+                    if (exactMatch) {
+                        foundElement = exactMatch.element;
+                    } else {
+                        // 找不到精确匹配，找最接近的
+                        let closest = candidates[0];
+                        let minDiff = Math.abs(candidates[0]?.index - targetIndex);
+                        for (const c of candidates) {
+                            const diff = Math.abs(c.index - targetIndex);
+                            if (diff < minDiff) {
+                                minDiff = diff;
+                                closest = c.element;
+                            }
+                        }
+                        // 只接受差距不大的（5行以内）
+                        if (minDiff <= 5) {
+                            foundElement = closest;
+                        }
+                    }
+                }
+
+                // 如果没有通过行号找到，使用第一个候选
+                if (!foundElement && candidates.length > 0) {
+                    // 进一步筛选：优先选择"标签:值"格式中值为空的
+                    for (const c of candidates) {
+                        const text = c.element.textContent.trim();
+                        // 检查是否是 "标签:" 后面没有内容或只有空格的格式
+                        if (new RegExp(`^${keyword}[：:]+\\s*$`).test(text)) {
+                            foundElement = c.element;
+                            break;
+                        }
+                    }
+                    // 如果还没找到，取第一个
+                    if (!foundElement) {
+                        foundElement = candidates[0].element;
+                    }
+                }
+
+                if (foundElement) {
+                    foundElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    foundElement.classList.add('editing');
+                    setTimeout(() => foundElement.classList.remove('editing'), 3000);
 
                     const toast = document.createElement('div');
                     toast.style.cssText = 'position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #4CAF50; color: white; padding: 12px 24px; border-radius: 8px; z-index: 9999; box-shadow: 0 4px 12px rgba(0,0,0,0.2);';
