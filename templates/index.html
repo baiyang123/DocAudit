@@ -2002,15 +2002,17 @@
             if (!container) return;
 
             // 获取规则审核结果
-            const ruleRisks = (state.ruleResults || []).map(r => ({
+            const ruleRisks = (state.ruleResults || []).map((r, idx) => ({
                 type: 'rule',
+                index: idx,  // 保存索引，用于定位
                 id: r.id,
                 title: r.name,
                 level: r.level,
                 description: r.description,
                 suggestion: r.suggestion,
                 source: r.id,
-                excelReference: r.excel_reference || ''
+                excelReference: r.excel_reference || '',
+                matchedContent: r.matched_content || null  // 添加匹配到的内容
             }));
 
             // 获取AI解析的风险
@@ -2055,10 +2057,13 @@
                 const levelColor = risk.level === '高' ? '#e74c3c' : risk.level === '中' ? '#f39c12' : '#3498db';
                 const bgColor = risk.type === 'rule' ? '#fef5e7' : '#fff';
 
+                // 判断是否可点击（AI类型或有matchedContent的规则）
+                const canJump = risk.type === 'ai' || (risk.type === 'rule' && risk.matchedContent);
+
                 html += `
                     <div class="audit-item ${risk.type === 'rule' ? 'rule-risk' : 'risk'}"
-                         style="cursor: pointer; background: ${bgColor};"
-                         onclick="${risk.type === 'ai' ? `jumpToRisk(${idx})` : ''}">
+                         style="cursor: ${canJump ? 'pointer' : 'default'}; background: ${bgColor};"
+                         ${canJump ? `onclick="jumpToRisk(${idx}, '${risk.type}', ${risk.index})"` : ''}>
                         <div class="audit-item-header">
                             ${risk.type === 'rule' ? `
                                 <span style="font-size: 0.85em; background: #eee; padding: 2px 6px; border-radius: 4px; margin-right: 0.5rem;">${risk.source}</span>
@@ -2081,8 +2086,13 @@
                             <div style="margin-top: 0.5rem; color: #3498db; font-size: 0.85rem;">
                                 🔍 点击定位到相关条款
                             </div>
-                        ` : `
-                            <div style="margin-top: 0.5rem; color: #999; font-size: 0.85rem;">
+                        ` : risk.type === 'rule' && risk.matchedContent ? `
+                            <div style="margin-top: 0.5rem; color: #3498db; font-size: 0.85rem;">
+                                🔍 点击定位（匹配内容："${risk.matchedContent}"）
+                            </div>
+                        ` : ''}
+                        ${risk.type === 'rule' ? `
+                            <div style="margin-top: 0.3rem; color: #999; font-size: 0.85rem;">
                                 📋 来源：${risk.source}
                             </div>
                             ${risk.excelReference ? `
@@ -2090,7 +2100,7 @@
                                     📊 ${risk.excelReference}
                                 </div>
                             ` : ''}
-                        `}
+                        ` : ''}
                     </div>
                 `;
             });
@@ -2331,11 +2341,33 @@
         }
 
         // 跳转到指定风险项
-        function jumpToRisk(index) {
-            const risks = parseRisksFromAudit(state.auditResultText);
-            const risk = risks[index];
-            if (!risk || !risk.clause) {
-                alert('该风险项没有关联具体条款');
+        function jumpToRisk(index, riskType = 'ai', ruleIndex = null) {
+            let searchText = '';
+
+            if (riskType === 'ai') {
+                // AI类型：从审核结果文本中解析
+                const risks = parseRisksFromAudit(state.auditResultText);
+                const risk = risks[index];
+                if (!risk || !risk.clause) {
+                    alert('该风险项没有关联具体条款');
+                    return;
+                }
+                searchText = risk.clause;
+            } else if (riskType === 'rule') {
+                // 规则类型：从规则结果中获取匹配内容
+                const ruleResults = state.ruleResults || [];
+                const actualIndex = ruleIndex !== null ? ruleIndex : index;
+                if (actualIndex >= ruleResults.length) {
+                    alert('规则索引超出范围');
+                    return;
+                }
+                const rule = ruleResults[actualIndex];
+                searchText = rule.matched_content;
+                if (!searchText) {
+                    alert('该规则没有匹配到具体内容');
+                    return;
+                }
+            } else {
                 return;
             }
 
@@ -2345,67 +2377,36 @@
                 return;
             }
 
-            // 从条款中提取所有可能的条款号（如 "3.1", "4.6", "第一条" 等）
-            const clausePatterns = [
-                /[\d]+\.[\d]+/g,           // 3.1, 4.6
-                /第[一二三四五六七八九十百千]+[章节条款]/g,  // 第一条, 第二章
-                /[\d]+、/g,                // 1、2、3、
-                /[\d]+\.[\d]+\.[\d]+/g     // 1.1.1
-            ];
+            // 在预览中搜索匹配的内容
+            const walker = document.createTreeWalker(
+                previewContainer,
+                NodeFilter.SHOW_TEXT,
+                null
+            );
 
-            let searchTerms = [];
-            for (const pattern of clausePatterns) {
-                const matches = risk.clause.match(pattern);
-                if (matches) {
-                    searchTerms = searchTerms.concat(matches);
-                }
-            }
+            let currentNode;
+            while (currentNode = walker.nextNode()) {
+                if (currentNode.textContent.includes(searchText)) {
+                    const parentElement = currentNode.parentElement;
+                    if (parentElement && previewContainer.contains(parentElement)) {
+                        // 找到了！
+                        parentElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        parentElement.classList.add('editing');
+                        setTimeout(() => parentElement.classList.remove('editing'), 3000);
 
-            // 如果没有提取到条款号，尝试提取其他关键字
-            if (searchTerms.length === 0) {
-                // 提取中文关键词
-                const chineseKeywords = risk.clause.match(/[一-龥]{2,}/g);
-                if (chineseKeywords) {
-                    searchTerms = chineseKeywords.slice(0, 3); // 取前3个关键词
-                }
-            }
-
-            if (searchTerms.length === 0) {
-                alert(`无法从条款信息中提取搜索关键词\n\n涉及条款：${risk.clause}`);
-                return;
-            }
-
-            // 在预览中搜索第一个匹配的条款号
-            for (const searchTerm of searchTerms) {
-                const walker = document.createTreeWalker(
-                    previewContainer,
-                    NodeFilter.SHOW_TEXT,
-                    null
-                );
-
-                let currentNode;
-                while (currentNode = walker.nextNode()) {
-                    if (currentNode.textContent.includes(searchTerm)) {
-                        const parentElement = currentNode.parentElement;
-                        if (parentElement && previewContainer.contains(parentElement)) {
-                            // 找到了！
-                            parentElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                            parentElement.classList.add('editing');
-                            setTimeout(() => parentElement.classList.remove('editing'), 3000);
-
-                            // 显示提示
-                            const toast = document.createElement('div');
-                            toast.style.cssText = 'position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #ff9800; color: white; padding: 12px 24px; border-radius: 8px; z-index: 9999; box-shadow: 0 4px 12px rgba(0,0,0,0.2);';
-                            toast.textContent = `已定位到条款"${searchTerm}"`;
-                            document.body.appendChild(toast);
-                            setTimeout(() => toast.remove(), 2000);
-                            return; // 成功定位，退出
-                        }
+                        // 显示提示
+                        const toast = document.createElement('div');
+                        toast.style.cssText = 'position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #ff9800; color: white; padding: 12px 24px; border-radius: 8px; z-index: 9999; box-shadow: 0 4px 12px rgba(0,0,0,0.2);';
+                        toast.textContent = `已定位到"${searchText}"`;
+                        document.body.appendChild(toast);
+                        setTimeout(() => toast.remove(), 2000);
+                        return; // 成功定位，退出
                     }
                 }
             }
 
-            alert(`在文档中未找到相关条款\n\n搜索了：${searchTerms.join('、')}\n\n请手动查看：${risk.clause}`);
+            // 未找到
+            alert(`在文档中未找到匹配内容\n\n搜索内容：${searchText}`);
         }
 
         // 跳转到指定空白项

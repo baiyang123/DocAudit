@@ -24,6 +24,21 @@ class Rule:
         except:
             return False
 
+    def get_matched_content(self, text: str) -> str:
+        """获取匹配到的文本内容，用于定位"""
+        try:
+            match = re.search(self.pattern, text, re.IGNORECASE)
+            if match:
+                # 返回匹配到的文本，最多50个字符
+                matched = match.group(0) if match.groups() == () else match.group(1) if match.lastindex else match.group(0)
+                # 限制长度
+                if len(matched) > 50:
+                    matched = matched[:50]
+                return matched.strip()
+        except:
+            pass
+        return None
+
 
 def load_rules_from_file(file_path: str) -> List[Rule]:
     """从 JSON 文件加载规则"""
@@ -124,12 +139,14 @@ def run_rule_audit(text: str, rules: List[Rule] = None, category: str = None) ->
     results = []
     for rule in rules:
         if rule.match(text):
+            matched_content = rule.get_matched_content(text)
             result = {
                 "id": rule.id,
                 "name": rule.name,
                 "level": rule.level,
                 "description": rule.description,
-                "suggestion": rule.suggestion
+                "suggestion": rule.suggestion,
+                "matched_content": matched_content  # 添加匹配到的内容
             }
             # 添加excel_reference字段（如果存在）
             if hasattr(rule, 'excel_reference') and rule.excel_reference:
