@@ -783,7 +783,7 @@
                         📋 使用模板审核
                     </button>
                     <button id="modeRule" class="tab-button" onclick="selectAuditMode('rule')" style="flex: 1; padding: 1rem; border-radius: 8px; border: 2px solid #e9ecef; background: #f8f9fa; color: #666; cursor: pointer; font-size: 1rem;">
-                        ⚖️ 仅规则审核
+                        📄 补充协议审核
                     </button>
                 </div>
 
@@ -859,17 +859,55 @@
 
                 <!-- 上传区域 -->
                 <div id="uploadSection">
-                    <p style="color: #666; font-size: 0.9rem;">
-                        支持 .docx（完整功能）、.pdf（仅审核）、图片（仅审核，需OCR识别）
-                    </p>
-                    <div class="upload-area" id="uploadArea">
-                        <div style="font-size: 48px;">📂</div>
-                        <div>点击或拖拽文件至此区域上传</div>
-                        <div style="font-size: 0.85rem; color: #999; margin-top: 0.5rem;">
-                            支持 .docx, .pdf, .jpg, .png，文件大小不超过10MB
+                    <!-- 补充协议上传（主上传区域） -->
+                    <div style="margin-bottom: 1.5rem;">
+                        <h3 id="uploadTitle" style="margin-bottom: 0.5rem;">📄 上传合同 <span style="color: #e74c3c;">*</span></h3>
+                        <p style="color: #666; font-size: 0.9rem;">
+                            支持 .docx（完整功能）、.pdf（仅审核）、图片（仅审核，需OCR识别）
+                        </p>
+                        <div class="upload-area" id="uploadArea">
+                            <div style="font-size: 48px;">📂</div>
+                            <div id="uploadAreaText">点击或拖拽文件至此区域上传</div>
+                            <div style="font-size: 0.85rem; color: #999; margin-top: 0.5rem;">
+                                支持 .docx, .pdf, .jpg, .png，文件大小不超过10MB
+                            </div>
+                            <button class="upload-btn" id="fileInputBtn">选择文件</button>
+                            <input type="file" id="fileInput" accept=".docx,.pdf,.jpg,.jpeg,.png" style="display: none;">
                         </div>
-                        <button class="upload-btn" id="fileInputBtn">选择文件</button>
-                        <input type="file" id="fileInput" accept=".docx,.pdf,.jpg,.jpeg,.png" style="display: none;">
+                        <div id="selectedSupplementFile" class="hidden" style="margin-top: 0.5rem; padding: 0.75rem; background: #e8f5e9; border-radius: 8px;">
+                            <span style="color: #27ae60;" id="selectedFileLabel">✅ 已选择文件：</span>
+                            <span id="supplementFileName" style="font-weight: 500;"></span>
+                            <button onclick="clearSupplementFile()" style="margin-left: 1rem; padding: 0.25rem 0.75rem; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 0.85rem;">清除</button>
+                        </div>
+                    </div>
+
+                    <!-- 主合同上传（可选） -->
+                    <div id="mainContractUploadSection" style="margin-bottom: 1.5rem;">
+                        <h3 style="margin-bottom: 0.5rem;">📋 主合同上传 <span style="color: #999; font-weight: normal;">（选填，用于抬头对比）</span></h3>
+                        <p style="color: #999; font-size: 0.85rem;">
+                            如果上传主合同，系统将自动对比补充协议与主合同的客户名称、房产编号、面积、价格、主合同编号等字段是否一致
+                        </p>
+                        <div style="display: flex; gap: 1rem; align-items: center;">
+                            <div class="upload-area" id="mainContractUploadArea" style="flex: 1; padding: 1.5rem;">
+                                <div style="font-size: 36px;">📋</div>
+                                <div style="font-size: 0.9rem;">点击或拖拽上传主合同</div>
+                                <div style="font-size: 0.8rem; color: #999; margin-top: 0.25rem;">
+                                    支持 .docx, .pdf
+                                </div>
+                                <button class="upload-btn" id="mainContractInputBtn" style="margin-top: 0.5rem; padding: 8px 20px; font-size: 0.9rem;">选择主合同</button>
+                                <input type="file" id="mainContractInput" accept=".docx,.pdf" style="display: none;">
+                            </div>
+                        </div>
+                        <div id="selectedMainContractFile" class="hidden" style="margin-top: 0.5rem; padding: 0.75rem; background: #e3f2fd; border-radius: 8px;">
+                            <span style="color: #3498db;">📋 已选择主合同：</span>
+                            <span id="mainContractFileName" style="font-weight: 500;"></span>
+                            <button onclick="clearMainContractFile()" style="margin-left: 1rem; padding: 0.25rem 0.75rem; background: #e74c3c; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 0.85rem;">清除</button>
+                        </div>
+                    </div>
+
+                    <!-- 开始审核按钮 -->
+                    <div style="text-align: center; margin-top: 1.5rem;">
+                        <button class="btn-primary" id="startAuditBtn" onclick="startAudit()" style="padding: 12px 40px; font-size: 1.1rem;">开始审核</button>
                     </div>
                 </div>
 
@@ -904,6 +942,9 @@
                                 <button class="tab-button" onclick="switchTab('company')">
                                     🏢 公司验证 <span id="companyCount">(0)</span>
                                 </button>
+                                <button class="tab-button" onclick="switchTab('header')">
+                                    📋 抬头对比 <span id="headerCount">(0)</span>
+                                </button>
                                 <button class="tab-button" onclick="switchTab('summary')">
                                     📋 总体意见
                                 </button>
@@ -926,6 +967,13 @@
                             <!-- 公司验证Tab -->
                             <div id="tab-company" class="tab-content">
                                 <div id="companyList">
+                                    <p style="color: #999; text-align: center; padding: 2rem;">加载中...</p>
+                                </div>
+                            </div>
+
+                            <!-- 抬头对比Tab -->
+                            <div id="tab-header" class="tab-content">
+                                <div id="headerList">
                                     <p style="color: #999; text-align: center; padding: 2rem;">加载中...</p>
                                 </div>
                             </div>
@@ -980,7 +1028,8 @@
             auditMode: 'template', // 'template' 或 'rule'
             selectedTemplate: null,
             selectedRuleCategory: null,
-            uploadedFile: null,
+            uploadedFile: null,    // 补充协议文件
+            mainContractFile: null, // 主合同文件（可选）
             auditResult: null,
             auditResultText: null,
             auditResultData: null,
@@ -990,7 +1039,8 @@
             currentStep: 1,
             ruleResults: [],      // 规则审核结果
             blanks: [],           // 空白项检测结果
-            companyValidation: null // 公司名称验证结果
+            companyValidation: null, // 公司名称验证结果
+            headerComparison: null // 抬头对比结果
         };
 
         // 选择审核模式
@@ -1015,6 +1065,15 @@
                 templateContent.classList.remove('hidden');
                 ruleContent.classList.add('hidden');
 
+                // 隐藏主合同上传区域（模板模式不需要）
+                document.getElementById('mainContractUploadSection').classList.add('hidden');
+
+                // 更新上传区域文字为"上传合同"
+                document.getElementById('uploadTitle').innerHTML = '📄 上传合同 <span style="color: #e74c3c;">*</span>';
+                document.getElementById('uploadAreaText').textContent = '点击或拖拽文件至此区域上传';
+                document.getElementById('fileInputBtn').textContent = '选择文件';
+                document.getElementById('selectedFileLabel').textContent = '✅ 已选择文件：';
+
                 // 加载模板列表（如果还没加载）
                 if (state.allTemplates.length === 0) {
                     loadTemplates();
@@ -1031,6 +1090,15 @@
                 // 显示对应内容
                 ruleContent.classList.remove('hidden');
                 templateContent.classList.add('hidden');
+
+                // 显示主合同上传区域（补充协议审核模式可选上传主合同）
+                document.getElementById('mainContractUploadSection').classList.remove('hidden');
+
+                // 更新上传区域文字为"补充协议上传"
+                document.getElementById('uploadTitle').innerHTML = '📄 补充协议上传 <span style="color: #e74c3c;">*</span>';
+                document.getElementById('uploadAreaText').textContent = '点击或拖拽文件至此区域上传补充协议';
+                document.getElementById('fileInputBtn').textContent = '选择补充协议';
+                document.getElementById('selectedFileLabel').textContent = '✅ 已选择补充协议：';
             }
         }
 
@@ -1191,6 +1259,72 @@
             }
         }
 
+        // 处理补充协议文件选择
+        function handleSupplementFileSelect(file) {
+            const allowedExtensions = ['.docx', '.pdf', '.jpg', '.jpeg', '.png'];
+            const fileName = file.name.toLowerCase();
+            const hasValidExtension = allowedExtensions.some(ext => fileName.endsWith(ext));
+
+            if (!hasValidExtension) {
+                alert('不支持的文件格式，请上传 .docx、.pdf 或图片文件。');
+                return;
+            }
+
+            if (file.size > 10 * 1024 * 1024) {
+                alert('文件大小不能超过10MB。');
+                return;
+            }
+
+            state.uploadedFile = file;
+            document.getElementById('supplementFileName').textContent = file.name;
+            document.getElementById('selectedSupplementFile').classList.remove('hidden');
+        }
+
+        // 处理主合同文件选择
+        function handleMainContractFileSelect(file) {
+            const allowedExtensions = ['.docx', '.pdf'];
+            const fileName = file.name.toLowerCase();
+            const hasValidExtension = allowedExtensions.some(ext => fileName.endsWith(ext));
+
+            if (!hasValidExtension) {
+                alert('主合同仅支持 .docx 或 .pdf 格式。');
+                return;
+            }
+
+            if (file.size > 20 * 1024 * 1024) {
+                alert('文件大小不能超过20MB。');
+                return;
+            }
+
+            state.mainContractFile = file;
+            document.getElementById('mainContractFileName').textContent = file.name;
+            document.getElementById('selectedMainContractFile').classList.remove('hidden');
+        }
+
+        // 清除补充协议文件
+        function clearSupplementFile() {
+            state.uploadedFile = null;
+            document.getElementById('fileInput').value = '';
+            document.getElementById('selectedSupplementFile').classList.add('hidden');
+        }
+
+        // 清除主合同文件
+        function clearMainContractFile() {
+            state.mainContractFile = null;
+            document.getElementById('mainContractInput').value = '';
+            document.getElementById('selectedMainContractFile').classList.add('hidden');
+        }
+
+        // 开始审核
+        async function startAudit() {
+            if (!state.uploadedFile) {
+                alert('请先上传补充协议文件');
+                return;
+            }
+
+            await uploadFile(state.uploadedFile);
+        }
+
         // 上传文件并流式审核
         async function uploadFile(file) {
             if (!file) return;
@@ -1224,6 +1358,11 @@
             // 使用流式API
             const formData = new FormData();
             formData.append('file', file);
+
+            // 添加主合同（如果有）
+            if (state.mainContractFile) {
+                formData.append('main_contract', state.mainContractFile);
+            }
 
             // 根据审核模式添加不同的参数
             if (state.auditMode === 'template' && state.selectedTemplate) {
@@ -1283,6 +1422,7 @@
             { id: 'template_validation', title: '模板校验', icon: '📋' },
             { id: 'blank_detection', title: '空白检测', icon: '🔍' },
             { id: 'extract_text', title: '文本提取', icon: '📄' },
+            { id: 'header_comparison', title: '抬头对比', icon: '📋' },
             { id: 'rule_audit', title: '规则审核', icon: '⚖️' },
             { id: 'split_text', title: '智能切分', icon: '✂️' },
             { id: 'audit_chunk', title: 'AI审核', icon: '🤖' },
@@ -1369,7 +1509,21 @@
 
                 case 'extract_text_complete':
                     updateProgressStatus('extract_text', 'completed', data.message || '文本提取完成');
-                    updateProgressStatus('rule_audit', 'active', '正在执行规则审核...');
+                    updateProgressStatus('header_comparison', 'active', '正在对比抬头信息...');
+                    break;
+
+                case 'header_comparison':
+                    if (data.skipped) {
+                        updateProgressStatus('header_comparison', 'completed', '跳过 - ' + (data.message || '未上传主合同'));
+                        state.headerComparison = { skipped: true };
+                    } else {
+                        const items = data.items || [];
+                        const matched = items.filter(i => i.matched).length;
+                        const mismatched = items.filter(i => !i.matched).length;
+                        updateProgressStatus('header_comparison', 'completed', `对比完成: 匹配${matched} 不一致${mismatched}`);
+                        state.headerComparison = data;
+                        updateProgressStatus('rule_audit', 'active', '正在执行规则审核...');
+                    }
                     break;
 
                 case 'rule_audit':
@@ -1472,6 +1626,7 @@
             renderBlanksList();
             renderRisksList();
             renderCompanyList();
+            renderHeaderList();
             renderSummary();
 
             // 加载文档预览
@@ -1979,6 +2134,100 @@
             container.innerHTML = `<div class="summary-content" style="white-space: pre-wrap; line-height: 1.8;">${summaryText.replace(/\n/g, '<br>')}</div>`;
         }
 
+        // 渲染抬头对比列表
+        function renderHeaderList() {
+            const container = document.getElementById('headerList');
+            const countEl = document.getElementById('headerCount');
+            if (!container) return;
+
+            const comparison = state.headerComparison;
+
+            // 如果没有进行抬头对比（没有上传主合同）
+            if (!comparison || comparison.skipped) {
+                countEl.textContent = '(0)';
+                container.innerHTML = `
+                    <div style="text-align: center; padding: 2rem; color: #999;">
+                        <div style="font-size: 48px;">📋</div>
+                        <p>未上传主合同</p>
+                        <p style="font-size: 0.85rem;">上传主合同后可进行抬头字段对比</p>
+                    </div>
+                `;
+                return;
+            }
+
+            const items = comparison.items || [];
+            const mismatchCount = items.filter(item => !item.matched).length;
+            countEl.textContent = `(${mismatchCount})`;
+
+            if (items.length === 0) {
+                container.innerHTML = `
+                    <div style="text-align: center; padding: 2rem; color: #999;">
+                        <div style="font-size: 48px;">📋</div>
+                        <p>无法解析抬头信息</p>
+                    </div>
+                `;
+                return;
+            }
+
+            // 显示汇总
+            const matchedCount = items.filter(item => item.matched).length;
+            let summaryHtml = `
+                <div style="padding: 1rem; margin-bottom: 1rem; background: #f8f9fa; border-radius: 8px;">
+                    <div style="display: flex; justify-content: space-around; text-align: center;">
+                        <div>
+                            <div style="font-size: 24px; color: #27ae60;">${matchedCount}</div>
+                            <div style="font-size: 0.85rem; color: #666;">匹配</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 24px; color: #e74c3c;">${mismatchCount}</div>
+                            <div style="font-size: 0.85rem; color: #666;">不匹配</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // 渲染每个字段的对比结果
+            const itemsHtml = items.map((item, idx) => {
+                const statusClass = item.matched ? 'pass' : 'fail';
+                const statusIcon = item.matched ? '✅' : '❌';
+                const statusText = item.matched ? '一致' : '不一致';
+                const bgColor = item.matched ? '#d4edda' : '#f8d7da';
+                const borderColor = item.matched ? '#27ae60' : '#e74c3c';
+
+                return `
+                    <div class="audit-item ${statusClass}" style="background: ${bgColor}; border-left-color: ${borderColor};">
+                        <div class="audit-item-header">
+                            <span class="audit-item-title">${item.field_name}</span>
+                            <span class="audit-item-badge" style="background: ${borderColor}; color: white;">${statusIcon} ${statusText}</span>
+                        </div>
+
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 0.75rem;">
+                            <div>
+                                <div style="font-size: 0.8rem; color: #666; margin-bottom: 0.25rem;">📄 补充协议</div>
+                                <div style="padding: 0.5rem; background: white; border-radius: 4px; font-size: 0.9rem;">
+                                    ${item.supplement_value || '<span style="color: #999;">未填写</span>'}
+                                </div>
+                            </div>
+                            <div>
+                                <div style="font-size: 0.8rem; color: #666; margin-bottom: 0.25rem;">📋 主合同</div>
+                                <div style="padding: 0.5rem; background: white; border-radius: 4px; font-size: 0.9rem;">
+                                    ${item.main_value || '<span style="color: #999;">未找到</span>'}
+                                </div>
+                            </div>
+                        </div>
+
+                        ${!item.matched && item.suggestion ? `
+                            <div style="margin-top: 0.75rem; padding: 0.5rem; background: #fff3cd; border-radius: 4px; font-size: 0.85rem;">
+                                <strong style="color: #856404;">💡 建议：</strong>${item.suggestion}
+                            </div>
+                        ` : ''}
+                    </div>
+                `;
+            }).join('');
+
+            container.innerHTML = summaryHtml + itemsHtml;
+        }
+
         // 解析审核结果中的风险项
         function parseRisksFromAudit(auditText) {
             if (!auditText) return [];
@@ -2426,9 +2675,49 @@
 
         document.getElementById('fileInput').onchange = (e) => {
             if (e.target.files.length) {
-                uploadFile(e.target.files[0]);
+                handleSupplementFileSelect(e.target.files[0]);
             }
         };
+
+        // 主合同上传事件绑定
+        document.getElementById('mainContractInputBtn').onclick = () => {
+            document.getElementById('mainContractInput').click();
+        };
+
+        document.getElementById('mainContractInput').onchange = (e) => {
+            if (e.target.files.length) {
+                handleMainContractFileSelect(e.target.files[0]);
+            }
+        };
+
+        // 主合同拖拽上传
+        const mainContractUploadArea = document.getElementById('mainContractUploadArea');
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            mainContractUploadArea.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+            });
+        });
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            mainContractUploadArea.addEventListener(eventName, () => {
+                mainContractUploadArea.classList.add('drag-over');
+            });
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            mainContractUploadArea.addEventListener(eventName, () => {
+                mainContractUploadArea.classList.remove('drag-over');
+            });
+        });
+
+        mainContractUploadArea.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            if (files.length) {
+                handleMainContractFileSelect(files[0]);
+            }
+        });
 
         const uploadArea = document.getElementById('uploadArea');
         ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
@@ -2467,6 +2756,7 @@
         document.getElementById('backToStep1').onclick = () => {
             // 重置所有状态（回到步骤1重新选择模板/规则）
             state.uploadedFile = null;
+            state.mainContractFile = null;
             state.auditResult = null;
             state.auditResultText = null;
             state.sessionId = null;
@@ -2481,6 +2771,9 @@
             document.getElementById('auditProgress').classList.add('hidden');
             document.getElementById('auditResultSection').classList.add('hidden');
             document.getElementById('fileInput').value = '';
+            document.getElementById('mainContractInput').value = '';
+            document.getElementById('selectedSupplementFile').classList.add('hidden');
+            document.getElementById('selectedMainContractFile').classList.add('hidden');
 
             // 重置规则分类选择
             document.querySelectorAll('.rule-category-card').forEach(card => {
@@ -2513,8 +2806,12 @@
             document.getElementById('step2Title').textContent = '上传合同';
             // 重置文件输入框（重要：清空value值，否则选择相同文件不会触发onchange）
             document.getElementById('fileInput').value = '';
+            document.getElementById('mainContractInput').value = '';
+            document.getElementById('selectedSupplementFile').classList.add('hidden');
+            document.getElementById('selectedMainContractFile').classList.add('hidden');
             // 重置状态
             state.uploadedFile = null;
+            state.mainContractFile = null;
             state.auditResult = null;
             state.auditResultText = null;
             state.blanks = [];
@@ -2536,6 +2833,9 @@
 
         // 初始化
         loadTemplates();
+
+        // 默认隐藏主合同上传区域（模板模式下不需要）
+        document.getElementById('mainContractUploadSection').classList.add('hidden');
     </script>
 </body>
 </html>

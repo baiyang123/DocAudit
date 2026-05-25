@@ -18,6 +18,7 @@ from blank_detector_v2 import blank_detector_v2
 from docx_preview import DocxPreview
 from document_editor import document_editor
 from company_validator import CompanyValidator
+from header_comparator import compare_headers
 from config import TIANYANCHA_API_TOKEN, ENABLE_COMPANY_VALIDATION, SKIP_LIANDONG_VALIDATION
 
 app = FastAPI()
@@ -515,19 +516,21 @@ async def detect_blanks_v4(
 @app.post("/api/audit/stream")
 async def audit_contract_stream(
     file: UploadFile = File(...),
+    main_contract: Optional[UploadFile] = File(None),
     template_path: Optional[str] = Form(None),
     contract_category: Optional[str] = Form(None)
 ):
     """
-    流式审核接口 - 返回JSON格式的进度更新
+    流式审核接口 - 返回JSON���式的进度更新
 
     参数:
-    - file: 上传的合同文件
+    - file: 上传的合同文件（补充协议）
+    - main_contract: 主合同文件（可选，用于抬头对比）
     - template_path: 模板路径（可选，用于模板校验和推断规则分类）
     - contract_category: 合同分类（可选，直接指定规则分类，如"厂房定制类"、"物业类"、"保安类"）
                        当指定此项时，可独立于模板使用规则审核
     """
-    print(f"\n[API] 收到流式审核请求：{file.filename}, 模板: {template_path}, 分类: {contract_category}")
+    print(f"\n[API] 收到流式审核请求：{file.filename}, 主合同: {main_contract.filename if main_contract else '无'}, 模板: {template_path}, 分类: {contract_category}")
 
     import json
     from document_parser import extract_contract_text
@@ -564,6 +567,19 @@ async def audit_contract_stream(
     filename = file.filename
     ext = filename.split(".")[-1].lower()
     can_edit = (ext == "docx")
+
+    # 如果有主合同，也提前读取主合同内容
+    main_contract_content = None
+    main_contract_filename = None
+    if main_contract:
+        try:
+            main_contract_content = await main_contract.read()
+            main_contract_filename = main_contract.filename
+            print(f"[API] 主合同已读取，大小：{len(main_contract_content)} 字节")
+        except Exception as e:
+            print(f"[API] 读取主合同失败: {e}")
+            main_contract_content = None
+            main_contract_filename = None
 
     async def generate_audit_stream():
         try:
@@ -613,7 +629,38 @@ async def audit_contract_stream(
             yield f"data: {json.dumps({'type': 'extract_text_complete', 'message': f'文本提取完成，共 {len(contract_text)} 字符'})}\n\n"
             await asyncio.sleep(0.1)
 
-            # 4. 规则审核
+            # 4.5. 抬头对比（如果有上传主合同）
+            if main_contract_content:
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'header_comparison', 'message': '正在对比抬头信息...'})}\n\n"
+                await asyncio.sleep(0.1)
+                try:
+                    comparison_result = compare_headers(
+                        supplement_content=content,
+                        supplement_filename=filename,
+                        main_content=main_contract_content,
+                        main_filename=main_contract_filename
+                    )
+
+                    # 发送抬头对比结果
+                    yield f"data: {json.dumps({'type': 'header_comparison', 'items': comparison_result.get('items', []), 'summary': comparison_result.get('summary', {})})}\n\n"
+                    await asyncio.sleep(0.1)
+
+                    # 如果有不匹配的字段，发送警告
+                    mismatched_count = comparison_result.get('summary', {}).get('mismatched', 0)
+                    if mismatched_count > 0:
+                        yield f"data: {json.dumps({'type': 'warning', 'message': f'发现 {mismatched_count} 个抬头字段与主合同不一致'})}\n\n"
+
+                except Exception as e:
+                    print(f"[API] 抬头对比出错: {e}")
+                    import traceback
+                    traceback.print_exc()
+                    yield f"data: {json.dumps({'type': 'header_comparison', 'skipped': True, 'message': f'抬头对比出错: {str(e)}'})}\n\n"
+            else:
+                # 没有上传主合同，跳过抬头对比
+                yield f"data: {json.dumps({'type': 'header_comparison', 'skipped': True, 'message': '未上传主合同，跳过抬头对比'})}\n\n"
+                await asyncio.sleep(0.1)
+
+            # 5. 规则审核
             yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': '正在执行规则审核...'})}\n\n"
             await asyncio.sleep(0.1)
             try:
