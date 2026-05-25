@@ -1,46 +1,5 @@
 {
   "category": "物业类",
   "description": "物业服务类合同专用审核规则",
-  "rules": [
-    {
-      "id": "P001",
-      "name": "服务标准约定不明确",
-      "pattern": "服务标准|服务质量",
-      "level": "中",
-      "description": "物业服务标准约定不明确",
-      "suggestion": "建议明确具体的服务标准和考核指标"
-    },
-    {
-      "id": "P002",
-      "name": "服务范围约定不清",
-      "pattern": "服务范围|服务区域",
-      "level": "中",
-      "description": "物业服务范围约定不明确",
-      "suggestion": "建议明确服务区域和服务内容边界"
-    },
-    {
-      "id": "P003",
-      "name": "人员配置未约定",
-      "pattern": "人员配置|人员数量",
-      "level": "中",
-      "description": "物业人员配置未明确约定",
-      "suggestion": "建议明确各岗位人员数量和资质要求"
-    },
-    {
-      "id": "P004",
-      "name": "应急响应机制未约定",
-      "pattern": "应急|突发事件|应急预案",
-      "level": "高",
-      "description": "缺少应急响应机制约定",
-      "suggestion": "建议增加应急事件处理流程和响应时间要求"
-    },
-    {
-      "id": "P005",
-      "name": "考核机制未约定",
-      "pattern": "考核|评估|满意度",
-      "level": "中",
-      "description": "缺少服务考核机制",
-      "suggestion": "建议建立定期考核和满意度评价机制"
-    }
-  ]
+  "rules": []
 }

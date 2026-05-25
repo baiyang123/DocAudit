@@ -234,19 +234,22 @@ def build_audit_prompt(contract_text: str) -> str:
     if len(contract_text) > max_len:
         truncated_text += "\n...(合同过长，已截取前8000字符)"
     print(f"[提示词] 原始文本长度：{len(contract_text)}，截取后长度：{len(truncated_text)}")
-    
+
     prompt = f"""
-你是一位资深的合同审核专家，精通中国《民法典》及商业惯例，并且熟悉联东园区的业务规则。
+你是一位资深的合同审核专家，精通中国《民法典》、《公司法》等法律法规及商业惯例。
 请严格按照以下要求对用户上传的合同文本进行全面审核。
 
 【审核任务】
-1.  **常识风险识别**：基于通用的法律常识和商业惯例，识别合同中的潜在风险。
-2.  **联东业务经验识别**：结合以下【联东业务经验库】，判断合同条款是否与联东的常规业务要求相符，并指出风险点。
-3.  **给出修改建议**：为识别出的每条风险提供具体、可操作的修改建议。
-4.  **输出审核意见**：生成一份清晰的最终审核结论。
+基于通用法律常识和商业惯例，识别合同中的潜在风险，并给出修改建议。
 
-【联东业务经验库】
-{LIANDONG_KNOWLEDGE}
+【常用法律依据参考】
+- 《民法典》合同编：关于合同效力、履行、违约责任等规定
+- 《民法典》第509条：当事人应当按照约定全面履行自己的义务
+- 《民法典》第577条：违约责任承担方式
+- 《民法典》第585条：违约金调整规则
+- 《民法典》第563条：合同解除条件
+- 《民法典》第702条：保证合同相关规定
+- 《公司法》：关于公司担保、决议效力等规定
 
 【合同文本】
 {truncated_text}
@@ -256,11 +259,15 @@ def build_audit_prompt(contract_text: str) -> str:
 
 # 风险审核
 
-1. **风险来源：常识/联东业务经验 | 涉及条款：`条款内容`**
+1. **风险等级：【高/中/低】**
+**法律依据：** 《民法典》第XX条 / 公司法第XX条 / 商业惯例（请具体到条款号）
+**涉及条款：`原合同内容`**
 **风险描述：** 具体描述风险内容
 **修改建议：** 具体建议修改方案
 
-2. **风险来源：常识/联东业务经验 | 涉及条款：`条款内容`**
+2. **风险等级：【高/中/低】**
+**法律依据：** 《民法典》第XX条 / 商业惯例
+**涉及条款：`原合同内容`**
 **风险描述：** 具体描述风险内容
 **修改建议：** 具体建议修改方案
 
@@ -269,9 +276,10 @@ def build_audit_prompt(contract_text: str) -> str:
 （总结整体看法，是否建议签署，必须修改的关键点）
 
 注意：
-- 每条风险必须包含风险来源、涉及条款、风险描述、修改建议四个部分
+- 每条风险必须包含：风险等级、法律依据、涉及条款、风险描述、修改建议五个部分
+- 法律依据必须具体到条文号（如《民法典》第577条），不要只说"民法典规定"
 - 用 `1. ` `2. ` `3. ` 编号列出每条风险
-- 风险等级在风险来源中体现，如：**风险来源：【高】常识**
+- 如果不确定具体条文号，可以写"《民法典》合同编相关规定"或"商业惯例"
 """
     print(f"[提示词] 构建完成，总长度：{len(prompt)} 字符")
     return prompt
@@ -1165,6 +1173,7 @@ def audit_contract_stream_with_rules(file_content: bytes, filename: str):
         for rule in rule_results:
             level_color = "red" if rule["level"] == "高" else "orange" if rule["level"] == "中" else "blue"
             rule_html += f"<li style='margin: 8px 0;'>"
+            rule_html += f"<span style='color: #666; font-size: 0.85em; background: #eee; padding: 2px 6px; border-radius: 4px;'>规则 {rule['id']}</span> "
             rule_html += f"<span style='color: {level_color}; font-weight: bold;'>【{rule['level']}】</span> "
             rule_html += f"<strong>{rule['name']}</strong><br>"
             rule_html += f"<span style='color: #666; font-size: 0.9em;'>{rule['description']}</span><br>"
@@ -1222,6 +1231,7 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
         for rule in rule_results:
             level_color = "red" if rule["level"] == "高" else "orange" if rule["level"] == "中" else "blue"
             rule_html += f"<li style='margin: 8px 0;'>"
+            rule_html += f"<span style='color: #666; font-size: 0.85em; background: #eee; padding: 2px 6px; border-radius: 4px;'>规则 {rule['id']}</span> "
             rule_html += f"<span style='color: {level_color}; font-weight: bold;'>【{rule['level']}】</span> "
             rule_html += f"<strong>{rule['name']}</strong><br>"
             rule_html += f"<span style='color: #666; font-size: 0.9em;'>{rule['description']}</span><br>"

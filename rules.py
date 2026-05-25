@@ -8,13 +8,14 @@ from typing import List, Dict, Any
 
 class Rule:
     """规则类"""
-    def __init__(self, id: str, name: str, pattern: str, level: str, description: str, suggestion: str):
+    def __init__(self, id: str, name: str, pattern: str, level: str, description: str, suggestion: str, excel_reference: str = None):
         self.id = id
         self.name = name
         self.pattern = pattern
         self.level = level  # 高/中/低
         self.description = description
         self.suggestion = suggestion
+        self.excel_reference = excel_reference  # Excel规范中的对应项
 
     def match(self, text: str) -> bool:
         """检查文本是否匹配规则"""
@@ -41,7 +42,8 @@ def load_rules_from_file(file_path: str) -> List[Rule]:
                 pattern=rule_config.get('pattern', ''),
                 level=rule_config.get('level', '中'),
                 description=rule_config.get('description', ''),
-                suggestion=rule_config.get('suggestion', '')
+                suggestion=rule_config.get('suggestion', ''),
+                excel_reference=rule_config.get('excel_reference', '')
             )
             rules.append(rule)
 
@@ -122,13 +124,17 @@ def run_rule_audit(text: str, rules: List[Rule] = None, category: str = None) ->
     results = []
     for rule in rules:
         if rule.match(text):
-            results.append({
+            result = {
                 "id": rule.id,
                 "name": rule.name,
                 "level": rule.level,
                 "description": rule.description,
                 "suggestion": rule.suggestion
-            })
+            }
+            # 添加excel_reference字段（如果存在）
+            if hasattr(rule, 'excel_reference') and rule.excel_reference:
+                result["excel_reference"] = rule.excel_reference
+            results.append(result)
 
     print(f"[规则引擎] 规则审核完成，发现 {len(results)} 个问题")
     return results
