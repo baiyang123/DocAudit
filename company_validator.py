@@ -43,15 +43,9 @@ class CompanyValidator:
         # 在合同前几页中查找甲乙方信息（通常���开头）
         max_paras = min(50, len(doc.paragraphs))
 
+        party_label = r'(?:甲方|乙方|委托方|受托方|出租方|出租人|承租方|承租人|租受人|发包方|承包方)(?:[（(][^）)]*[）)])?'
         party_patterns = [
-            r'甲方[：:]\s*([^\n\r]+)',
-            r'乙方[：:]\s*([^\n\r]+)',
-            r'委托方[：:]\s*([^\n\r]+)',
-            r'受托方[：:]\s*([^\n\r]+)',
-            r'出租方[：:]\s*([^\n\r]+)',
-            r'承租方[：:]\s*([^\n\r]+)',
-            r'发包方[：:]\s*([^\n\r]+)',
-            r'承包方[：:]\s*([^\n\r]+)',
+            rf'({party_label})[：:]\s*(.+?)(?=\s*{party_label}[：:]|[\n\r，,。.]|$)',
         ]
 
         for i, para in enumerate(doc.paragraphs[:max_paras]):
@@ -63,13 +57,13 @@ class CompanyValidator:
             for pattern in party_patterns:
                 matches = re.finditer(pattern, text)
                 for match in matches:
-                    party_type = match.group(0).split('：')[0].split(':')[0]
-                    company_name = match.group(1).strip()
+                    party_type = match.group(1).strip()
+                    company_name = match.group(2).strip()
 
                     # 清理公司名称
                     company_name = self._clean_company_name(company_name)
 
-                    if company_name and len(company_name) > 2:
+                    if company_name and len(company_name) > 2 and self._looks_like_company_name(company_name):
                         parties.append({
                             "type": party_type,
                             "name": company_name,
@@ -146,15 +140,9 @@ class CompanyValidator:
         """
         parties = []
 
+        party_label = r'(?:甲方|乙方|委托方|受托方|出租方|出租人|承租方|承租人|租受人|发包方|承包方)(?:[（(][^）)]*[）)])?'
         party_patterns = [
-            (r'甲方[：:]\s*([^\n\r，,。.]+)', '甲方'),
-            (r'乙方[：:]\s*([^\n\r，,。.]+)', '乙方'),
-            (r'委托方[：:]\s*([^\n\r，,。.]+)', '委托方'),
-            (r'受托方[：:]\s*([^\n\r，,。.]+)', '受托方'),
-            (r'出租方[：:]\s*([^\n\r，,。.]+)', '出租方'),
-            (r'承租方[：:]\s*([^\n\r，,。.]+)', '承租方'),
-            (r'发包方[：:]\s*([^\n\r，,。.]+)', '发包方'),
-            (r'承包方[：:]\s*([^\n\r，,。.]+)', '承包方'),
+            (rf'({party_label})[：:]\s*(.+?)(?=\s*{party_label}[：:]|[\n\r，,。.]|$)', None),
         ]
 
         # 只在前2000字符中查找（甲乙方通常在合同开头）
@@ -163,12 +151,13 @@ class CompanyValidator:
         for pattern, party_type in party_patterns:
             matches = re.finditer(pattern, search_text)
             for match in matches:
-                company_name = match.group(1).strip()
+                matched_party_type = party_type or match.group(1).strip()
+                company_name = match.group(2).strip() if party_type is None else match.group(1).strip()
                 company_name = self._clean_company_name(company_name)
 
-                if company_name and len(company_name) > 2:
+                if company_name and len(company_name) > 2 and self._looks_like_company_name(company_name):
                     parties.append({
-                        "type": party_type,
+                        "type": matched_party_type,
                         "name": company_name,
                         "location": "合同开头"
                     })
@@ -366,7 +355,7 @@ class CompanyValidator:
         """从单元格中提取公司名称"""
         # 尝试匹配 "甲方：XXX公司" 或 "XXX公司" 的模式
         patterns = [
-            r'[甲乙委托受托出租承租发包承包]方[：:]\s*([^\n]+)',
+            r'(?:甲方|乙方|委托方|受托方|出租方|出租人|承租方|承租人|租受人|发包方|承包方)(?:[（(][^）)]*[）)])?[：:]\s*([^\n]+)',
             r'([一-龥]{2,}(?:公司|企业|集团|厂|店)[^\n]*)',
         ]
 

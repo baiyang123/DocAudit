@@ -25,6 +25,7 @@ Thumbs.db
 
 # Project specific
 # 不再忽略 test/ 目录和文档文件，以便追踪合同模板和测试文档
+Figma UI Redesign Proposal/
 
 # Environment
 .env

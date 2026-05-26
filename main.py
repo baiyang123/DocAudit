@@ -8,6 +8,7 @@ import threading
 from fastapi import FastAPI, File, UploadFile, HTTPException, Form, BackgroundTasks
 from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 import uvicorn
 from typing import Optional
 
@@ -32,6 +33,12 @@ app.add_middleware(
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# 挂载静态文件目录用于加载 React 前端打包后的 JS 和 CSS 资源
+assets_dir = os.path.join(BASE_DIR, "templates", "assets")
+os.makedirs(assets_dir, exist_ok=True)
+app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
 TEMPLATE_PATH = os.path.join(BASE_DIR, "templates", "index.html")
 
 @app.get("/", response_class=HTMLResponse)
