@@ -5,6 +5,7 @@ import re
 import json
 import os
 from typing import List, Dict, Any
+from audit_locations import attach_docx_location
 
 class Rule:
     """规则类"""
@@ -120,7 +121,7 @@ def load_rules_by_category(category: str = None) -> List[Rule]:
     return rules
 
 
-def run_rule_audit(text: str, rules: List[Rule] = None, category: str = None) -> List[Dict[str, Any]]:
+def run_rule_audit(text: str, rules: List[Rule] = None, category: str = None, file_content: bytes = None, filename: str = None) -> List[Dict[str, Any]]:
     """
     执行规则审核
 
@@ -151,6 +152,9 @@ def run_rule_audit(text: str, rules: List[Rule] = None, category: str = None) ->
             # 添加excel_reference字段（如果存在）
             if hasattr(rule, 'excel_reference') and rule.excel_reference:
                 result["excel_reference"] = rule.excel_reference
+            result["source"] = "系统规则"
+            if file_content and filename and matched_content:
+                attach_docx_location(result, file_content, filename, "matched_content")
             results.append(result)
 
     print(f"[规则引擎] 规则审核完成，发现 {len(results)} 个问题")

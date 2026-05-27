@@ -21,8 +21,28 @@ from document_editor import document_editor
 from company_validator import CompanyValidator
 from header_comparator import compare_headers
 from config import TIANYANCHA_API_TOKEN, ENABLE_COMPANY_VALIDATION, SKIP_LIANDONG_VALIDATION
+from ai_risk_parser import parse_ai_risks
+from audit_locations import attach_docx_location
 
 app = FastAPI()
+
+MAX_AUDIT_FILE_SIZE = 20 * 1024 * 1024
+MAX_MAIN_CONTRACT_SIZE = 20 * 1024 * 1024
+MAX_TEMPLATE_FILE_SIZE = 20 * 1024 * 1024
+MAX_PREVIEW_FILE_SIZE = 20 * 1024 * 1024
+
+
+async def read_upload_file_limited(file: UploadFile, max_size: int, label: str = "文件") -> bytes:
+    content = await file.read()
+    if len(content) > max_size:
+        max_mb = max_size // 1024 // 1024
+        raise HTTPException(status_code=413, detail=f"{label}大小不能超过 {max_mb}MB")
+    return content
+
+
+def sse_event(payload: dict) -> str:
+    import json
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 # 允许跨域
 app.add_middleware(
@@ -58,7 +78,7 @@ async def upload_file(file: UploadFile = File(...)):
     start_time = time.time()
     print(f"\n[INFO] 收到文件上传请求：{file.filename} (类型：{file.content_type})")
     
-    content = await file.read()
+    content = await read_upload_file_limited(file, MAX_AUDIT_FILE_SIZE)
     print(f"[INFO] 读取文件内容，大小：{len(content)} 字节")
     
     try:
@@ -90,7 +110,7 @@ async def generate_stream(file_content: bytes, filename: str):
 @app.post("/upload/stream")
 async def upload_file_stream(file: UploadFile = File(...)):
     print(f"\n[INFO] 收到流式文件上传请求：{file.filename} (类型：{file.content_type})")
-    content = await file.read()
+    content = await read_upload_file_limited(file, MAX_AUDIT_FILE_SIZE)
     print(f"[INFO] 读取文件内容，大小：{len(content)} 字节")
     return StreamingResponse(generate_stream(content, file.filename), media_type="text/html")
 
@@ -139,7 +159,7 @@ async def generate_chunked_stream(file_content: bytes, filename: str):
 @app.post("/upload/chunked")
 async def upload_file_chunked(file: UploadFile = File(...)):
     print(f"\n[INFO] 收到分拆审核请求：{file.filename} (类型：{file.content_type})")
-    content = await file.read()
+    content = await read_upload_file_limited(file, MAX_AUDIT_FILE_SIZE)
     print(f"[INFO] 读取文件内容，大小：{len(content)} 字节")
     return StreamingResponse(generate_chunked_stream(content, file.filename), media_type="text/html")
 
@@ -196,7 +216,7 @@ async def validate_template(
     if not template_path:
         return {"valid": True, "message": "未选择模板，跳过校验"}
 
-    content = await file.read()
+    content = await read_upload_file_limited(file, MAX_AUDIT_FILE_SIZE)
 
     # 读取模板文件
     try:
@@ -235,7 +255,7 @@ async def audit_contract_new(
     if final_category:
         print(f"[API] 使用指定的合同分类: {final_category}")
 
-    content = await file.read()
+    content = await read_upload_file_limited(file, MAX_AUDIT_FILE_SIZE)
     ext = file.filename.split(".")[-1].lower()
 
     # 判断文件类型
@@ -357,7 +377,7 @@ async def preview_document(file: UploadFile = File(...)):
     """获取文档预览HTML"""
     print(f"[API] 生成文档预览: {file.filename}")
 
-    content = await file.read()
+    content = await read_upload_file_limited(file, MAX_PREVIEW_FILE_SIZE)
 
     preview = DocxPreview()
     html = preview.to_html(content, file.filename)
@@ -384,7 +404,7 @@ async def modify_document(
     except:
         raise HTTPException(status_code=400, detail="modifications 格式错误")
 
-    content = await file.read()
+    content = await read_upload_file_limited(file, MAX_AUDIT_FILE_SIZE)
 
     try:
         # 应用修改
@@ -468,7 +488,7 @@ async def detect_blanks_v4(
 
     print(f"\n[API] V4空白项检测：{file.filename}, 类型: {contract_type}")
 
-    content = await file.read()
+    content = await read_upload_file_limited(file, MAX_AUDIT_FILE_SIZE)
     filename = file.filename
 
     # 推断合同类型
@@ -570,7 +590,7 @@ async def audit_contract_stream(
         print(f"[API] 将使用规则分类: {final_category}")
 
     # 先读取文件内容
-    content = await file.read()
+    content = await read_upload_file_limited(file, MAX_AUDIT_FILE_SIZE)
     filename = file.filename
     ext = filename.split(".")[-1].lower()
     can_edit = (ext == "docx")
@@ -580,7 +600,7 @@ async def audit_contract_stream(
     main_contract_filename = None
     if main_contract:
         try:
-            main_contract_content = await main_contract.read()
+            main_contract_content = await read_upload_file_limited(main_contract, MAX_MAIN_CONTRACT_SIZE, "主合同")
             main_contract_filename = main_contract.filename
             print(f"[API] 主合同已读取，大小：{len(main_contract_content)} 字节")
         except Exception as e:
@@ -592,12 +612,12 @@ async def audit_contract_stream(
         try:
 
             # 发送开始状态
-            yield f"data: {json.dumps({'type': 'start', 'message': '开始审核合同...'})}\n\n"
+            yield f"data: {json.dumps({'type': 'start', 'message': '开始审核合同...', 'progress': 5})}\n\n"
             await asyncio.sleep(0.1)
 
             # 1. 模板校验
             if template_path and can_edit:
-                yield f"data: {json.dumps({'type': 'progress', 'step': 'template_validation', 'message': '正在校验模板匹配度...'})}\n\n"
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'template_validation', 'message': '正在校验模板匹配度...', 'progress': 10})}\n\n"
                 await asyncio.sleep(0.1)
                 try:
                     template_file_path = template_manager.get_template_path(template_path)
@@ -608,7 +628,7 @@ async def audit_contract_stream(
                     validation = validator.validate(template_content, content, filename)
 
                     if validation.get("valid"):
-                        yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'skipped': False, 'message': validation.get('message', '模板校验通过'), 'similarity': validation.get('similarity', 0)})}\n\n"
+                        yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'skipped': False, 'progress': 15, 'message': validation.get('message', '模板校验通过'), 'similarity': validation.get('similarity', 0)})}\n\n"
                     else:
                         yield f"data: {json.dumps({'type': 'template_validation', 'valid': False, 'message': validation.get('message', '模板不匹配')})}\n\n"
                         yield f"data: {json.dumps({'type': 'error', 'message': '模板校验失败，请使用正确的模板'})}\n\n"
@@ -617,14 +637,14 @@ async def audit_contract_stream(
                     yield f"data: {json.dumps({'type': 'progress', 'step': 'template_validation', 'message': f'模板校验出错: {str(e)}'})}\n\n"
             else:
                 # 没有选择模板或无法编辑，跳过模板校验
-                yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'skipped': True, 'message': '未选择模板，跳过校验'})}\n\n"
+                yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'skipped': True, 'progress': 15, 'message': '未选择模板，跳过校验'})}\n\n"
                 await asyncio.sleep(0.1)
 
             # 2. 空白检测（已移除 - 现在由 audit_contract_chunked_stream 中的AI判空处理）
             # 注：旧的空白检测使用正则表达式，新的AI判空更准确且已集成到分拆审核中
 
             # 3. 提取文本
-            yield f"data: {json.dumps({'type': 'progress', 'step': 'extract_text', 'message': '正在提取合同文本...'})}\n\n"
+            yield f"data: {json.dumps({'type': 'progress', 'step': 'extract_text', 'message': '正在提取合同文本...', 'progress': 35})}\n\n"
             await asyncio.sleep(0.1)  # 给前端时间显示进度
             contract_text = extract_contract_text(content, filename)
 
@@ -633,12 +653,12 @@ async def audit_contract_stream(
                 return
 
             # 发送文本提取完成消息
-            yield f"data: {json.dumps({'type': 'extract_text_complete', 'message': f'文本提取完成，共 {len(contract_text)} 字符'})}\n\n"
+            yield f"data: {json.dumps({'type': 'extract_text_complete', 'message': f'文本提取完成，共 {len(contract_text)} 字符', 'progress': 40})}\n\n"
             await asyncio.sleep(0.1)
 
             # 4.5. 抬头对比（如果有上传主合同）
             if main_contract_content:
-                yield f"data: {json.dumps({'type': 'progress', 'step': 'header_comparison', 'message': '正在对比抬头信息...'})}\n\n"
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'header_comparison', 'message': '正在对比抬头信息...', 'progress': 45})}\n\n"
                 await asyncio.sleep(0.1)
                 try:
                     comparison_result = compare_headers(
@@ -649,7 +669,7 @@ async def audit_contract_stream(
                     )
 
                     # 发送抬头对比结果
-                    yield f"data: {json.dumps({'type': 'header_comparison', 'items': comparison_result.get('items', []), 'summary': comparison_result.get('summary', {})})}\n\n"
+                    yield f"data: {json.dumps({'type': 'header_comparison', 'progress': 55, 'items': comparison_result.get('items', []), 'summary': comparison_result.get('summary', {})})}\n\n"
                     await asyncio.sleep(0.1)
 
                     # 如果有不匹配的字段，发送警告
@@ -661,18 +681,18 @@ async def audit_contract_stream(
                     print(f"[API] 抬头对比出错: {e}")
                     import traceback
                     traceback.print_exc()
-                    yield f"data: {json.dumps({'type': 'header_comparison', 'skipped': True, 'message': f'抬头对比出错: {str(e)}'})}\n\n"
+                    yield f"data: {json.dumps({'type': 'header_comparison', 'skipped': True, 'progress': 55, 'message': f'抬头对比出错: {str(e)}'})}\n\n"
             else:
                 # 没有上传主合同，跳过抬头对比
-                yield f"data: {json.dumps({'type': 'header_comparison', 'skipped': True, 'message': '未上传主合同，跳过抬头对比'})}\n\n"
+                yield f"data: {json.dumps({'type': 'header_comparison', 'skipped': True, 'progress': 55, 'message': '未上传主合同，跳过抬头对比'})}\n\n"
                 await asyncio.sleep(0.1)
 
             # 5. 规则审核
-            yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': '正在执行规则审核...'})}\n\n"
+            yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': '正在执行规则审核...', 'progress': 60})}\n\n"
             await asyncio.sleep(0.1)
             try:
-                rule_results = run_rule_audit(contract_text, category=final_category)
-                yield f"data: {json.dumps({'type': 'rule_audit', 'results': rule_results, 'count': len(rule_results), 'category': final_category or '默认'})}\n\n"
+                rule_results = run_rule_audit(contract_text, category=final_category, file_content=content, filename=filename)
+                yield f"data: {json.dumps({'type': 'rule_audit', 'progress': 65, 'results': rule_results, 'count': len(rule_results), 'category': final_category or '默认'})}\n\n"
                 await asyncio.sleep(0.1)
             except Exception as e:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': f'规则审核出错: {str(e)}'})}\n\n"
@@ -680,7 +700,7 @@ async def audit_contract_stream(
             # 4.5. 公司名称验证（天眼查）
             company_validation_results = None
             if ENABLE_COMPANY_VALIDATION and can_edit:
-                yield f"data: {json.dumps({'type': 'progress', 'step': 'company_validation', 'message': '正在验证合同主体工商信息...'})}\n\n"
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'company_validation', 'message': '正在验证合同主体工商信息...', 'progress': 68})}\n\n"
                 await asyncio.sleep(0.1)
                 try:
                     validator = CompanyValidator(api_token=TIANYANCHA_API_TOKEN)
@@ -693,7 +713,7 @@ async def audit_contract_stream(
                         "issues": validation_result.get("issues", [])
                     }
 
-                    yield f"data: {json.dumps({'type': 'company_validation', 'results': company_validation_results})}\n\n"
+                    yield f"data: {json.dumps({'type': 'company_validation', 'progress': 70, 'results': company_validation_results})}\n\n"
                     await asyncio.sleep(0.1)
 
                     # 如果有严重问题，添加警告
@@ -713,11 +733,11 @@ async def audit_contract_stream(
             else:
                 # 跳过公司验证
                 skip_reason = "配置已禁用" if not ENABLE_COMPANY_VALIDATION else "文件格式不支持"
-                yield f"data: {json.dumps({'type': 'company_validation', 'skipped': True, 'message': f'跳过公司验证: {skip_reason}'})}\n\n"
+                yield f"data: {json.dumps({'type': 'company_validation', 'skipped': True, 'progress': 70, 'message': f'跳过公司验证: {skip_reason}'})}\n\n"
                 await asyncio.sleep(0.1)
 
             # 5. 智能切分和空白项检测（规则 + AI）
-            yield f"data: {json.dumps({'type': 'progress', 'step': 'split_and_detect', 'message': '正在检测空白项...'})}\n\n"
+            yield f"data: {json.dumps({'type': 'progress', 'step': 'split_and_detect', 'message': '正在检测空白项...', 'progress': 72})}\n\n"
             await asyncio.sleep(0.1)
 
             # 推断合同类型
@@ -766,7 +786,7 @@ async def audit_contract_stream(
 
 
             # 发送空白检测结果
-            yield f"data: {json.dumps({'type': 'blank_detection', 'blanks': formatted_blanks, 'count': len(formatted_blanks)})}\n\n"
+            yield f"data: {json.dumps({'type': 'blank_detection', 'progress': 76, 'blanks': formatted_blanks, 'count': len(formatted_blanks)})}\n\n"
             await asyncio.sleep(0.1)
 
             # 智能切分用于后续审核
@@ -774,7 +794,7 @@ async def audit_contract_stream(
             chunks = smart_split_contract_with_tables(content, filename)
             total_chunks = len(chunks)
 
-            yield f"data: {json.dumps({'type': 'split_complete', 'total_chunks': total_chunks, 'message': f'已将合同切分为 {total_chunks} 个片段'})}\n\n"
+            yield f"data: {json.dumps({'type': 'split_complete', 'progress': 80, 'total_chunks': total_chunks, 'message': f'已将合同切分为 {total_chunks} 个片段'})}\n\n"
             await asyncio.sleep(0.1)
 
 
@@ -826,11 +846,11 @@ async def audit_contract_stream(
             print(f"[并发审核] 所有片段完成 - 总耗时: {total_elapsed:.2f}秒")
 
             # 发送全部完成消息
-            yield f"data: {json.dumps({'type': 'chunks_all_complete', 'total_chunks': total_chunks, 'message': f'✅ 所有 {total_chunks} 个片段审核完成！'})}\n\n"
+            yield f"data: {json.dumps({'type': 'chunks_all_complete', 'progress': 92, 'total_chunks': total_chunks, 'message': f'✅ 所有 {total_chunks} 个片段审核完成！'})}\n\n"
 
             # 7. 汇总结果
             if total_chunks > 1:
-                yield f"data: {json.dumps({'type': 'progress', 'step': 'summary', 'message': '正在生成汇总报告...'})}\n\n"
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'summary', 'message': '正在生成汇总报告...', 'progress': 95})}\n\n"
                 from audit_engine import build_summary_prompt, call_deepseek_api_stream
                 summary_prompt = build_summary_prompt(chunk_results)
 
@@ -844,11 +864,15 @@ async def audit_contract_stream(
                 audit_result = chunk_results[0] if chunk_results else ""
 
             # 8. 保存session
+            ai_risks = parse_ai_risks(audit_result)
+            for risk in ai_risks:
+                attach_docx_location(risk, content, filename, "clause", "description")
+
             session_id = str(uuid.uuid4())
             document_editor.save_temp_file(content, session_id, filename)
 
             # 发送最终结果
-            yield f"data: {json.dumps({'type': 'complete', 'session_id': session_id, 'can_edit': can_edit, 'audit_result': audit_result})}\n\n"
+            yield sse_event({'type': 'complete', 'session_id': session_id, 'can_edit': can_edit, 'audit_result': audit_result, 'ai_risks': ai_risks, 'progress': 100})
 
         except HTTPException as e:
             yield f"data: {json.dumps({'type': 'error', 'message': e.detail})}\n\n"

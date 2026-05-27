@@ -41,7 +41,7 @@ class CompanyValidator:
         parties = []
 
         # 在合同前几页中查找甲乙方信息（通常���开头）
-        max_paras = min(50, len(doc.paragraphs))
+        max_paras = min(150, len(doc.paragraphs))
 
         party_label = r'(?:甲方|乙方|委托方|受托方|出租方|出租人|承租方|承租人|租受人|发包方|承包方)(?:[（(][^）)]*[）)])?'
         party_patterns = [
@@ -72,14 +72,14 @@ class CompanyValidator:
 
         # 从表格中提取（很多合同在表格中填写甲乙方信息）
         if doc.tables:
-            for table_idx, table in enumerate(doc.tables[:3]):  # 只看前3个表格
+            for table_idx, table in enumerate(doc.tables[:10]):
                 for row_idx, row in enumerate(table.rows):
                     for cell_idx, cell in enumerate(row.cells):
                         text = cell.text.strip()
 
                         # 查找包含"甲方"、"乙方"的单元格
                         # 但排除过长的描述性文字（甲乙方声明通常很短）
-                        if ("甲方" in text or "乙方" in text) and len(text) < 50:
+                        if ("甲方" in text or "乙方" in text) and len(text) < 120:
                             party_type = "甲方" if "甲方" in text else "乙方"
                             company_name = None
                             location = f"表格{table_idx+1}行{row_idx+1}"
@@ -373,6 +373,13 @@ class CompanyValidator:
         判断文本是否像公司名称
         """
         if not text or len(text) < 4:
+            return False
+
+        text = text.strip()
+        if text in {"甲方", "乙方", "丙方", "出租人", "承租人", "租受人", "委托方", "受托方", "发包方", "承包方"}:
+            return False
+
+        if len(text) > 80:
             return False
 
         # 排除占位符
