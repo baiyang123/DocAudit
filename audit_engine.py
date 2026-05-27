@@ -508,7 +508,7 @@ def ai_should_merge(chunk1: dict, chunk2: dict) -> bool:
                 {"role": "system", "content": "你是一个合同审核助手，擅长判断章节关系。"},
                 {"role": "user", "content": prompt}
             ],
-            "temperature": 0.1,
+            "temperature": 0.0,
             "max_tokens": 10
         }
         response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=10)
