@@ -750,12 +750,16 @@ async def audit_contract_stream(
                 formatted_blank = {
                     'description': description,
                     'location': {
-                        'type': 'ai_detected',
+                        'type': blank.get('location', {}).get('type', 'ai_detected'),
                         'text': blank.get('current', ''),
                         'position': blank.get('position', ''),
                         'confidence': blank.get('confidence', '中'),
                         'source': blank.get('source', 'ai'),
-                        'field': field
+                        'field': field,
+                        'paragraph_index': blank.get('location', {}).get('paragraph_index'),
+                        'table_index': blank.get('location', {}).get('table_index'),
+                        'row': blank.get('location', {}).get('row'),
+                        'col': blank.get('location', {}).get('col')
                     }
                 }
                 formatted_blanks.append(formatted_blank)

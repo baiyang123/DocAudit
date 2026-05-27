@@ -56,7 +56,7 @@ class DocxPreview:
                 text = self._escape_html(cell.text.strip())
                 # 第一行作为表头
                 tag = "th" if row_idx == 0 else "td"
-                html += f'<{tag} data-type="cell" data-row="{row_idx}" data-col="{col_idx}">{text}</{tag}>'
+                html += f'<{tag} data-type="cell" data-table-index="{table_index}" data-row="{row_idx}" data-col="{col_idx}">{text}</{tag}>'
             html += "</tr>"
 
         html += "</table>"
