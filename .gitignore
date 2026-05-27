@@ -17,6 +17,7 @@ ENV/
 .vscode/
 .idea/
 .claude/
+.impeccable/
 *.swp
 *.swo
 
