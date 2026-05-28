@@ -86,6 +86,8 @@ class CompanyValidator:
 
                             # 1. 先尝试从当前单元格提取
                             company_name = self._extract_name_from_cell(text)
+                            if company_name and not self._looks_like_company_name(company_name):
+                                company_name = None
 
                             # 2. 如果当前单元格没有，尝试从相邻单元格（右侧）提取
                             if not company_name and cell_idx + 1 < len(row.cells):
@@ -116,13 +118,15 @@ class CompanyValidator:
                                     "location": location
                                 })
 
-        # 去重
+        # 去重（按公司名去重，同一公司只保留第一次出现）
         seen = set()
         unique_parties = []
         for party in parties:
-            key = f"{party['type']}_{party['name']}"
-            if key not in seen:
-                seen.add(key)
+            name = party.get('name', '')
+            # 清理括号内容后再比较，如"联东科技有限公司（盖章）"等同于"联东科技有限公司"
+            clean_key = re.sub(r'[（(][^）)]*[）)]', '', name).strip()
+            if clean_key not in seen:
+                seen.add(clean_key)
                 unique_parties.append(party)
 
         print(f"[公司验证] 提取到 {len(unique_parties)} 个合同主体")
@@ -392,14 +396,32 @@ class CompanyValidator:
         if text.strip().isdigit():
             return False
 
-        # 检查是否包含公司相关关键词
-        company_keywords = ['公司', '企业', '集团', '厂', '店', '有限公司', '股份', '科技', '物业',
-                          '保安', '服务', '投资', '管理', '咨询', '贸易', '实业']
-        if not any(kw in text for kw in company_keywords):
-            # 没有公司关键词时，需要更严格的检查
+        # 排除含金额或"/"选项的文本
+        if re.search(r'\d+元|/\s', text):
             return False
 
-        return True
+        # 排除描述性语句（即使包含"公司"等后缀，有这些词也不是公司名）
+        desc_words = ['任职', '不少于', '不超过', '情绪', '沟通', '具有', '具备',
+                      '应当', '需要', '要求', '按照', '根据', '符合', '负责',
+                      '年以上', '岁以下', '身体健康', '无犯罪',
+                      '扣除', '有权', '解除', '违约', '合同约定', '经甲方', '未经甲方',
+                      '费用', '违约金', '服务费', '赔偿',
+                      '发生', '出现', '执勤', '饮酒', '打架', '殴打', '争执', '借钱',
+                      '索要', '盗窃', '自盗', '经查证', '属实', '缺岗', '不良影响']
+        if any(w in text for w in desc_words):
+            return False
+
+        # 公司后缀 — 出现即可确认为公司名称
+        company_suffixes = ['公司', '企业', '集团', '有限公司', '股份', '事务所', '合作社', '研究院']
+        if any(s in text for s in company_suffixes):
+            return True
+
+        # 行业词太泛（"服务费"、"保安执勤"都有），仅在文本很短时辅助判断
+        industry_words = ['科技', '物业', '保安', '投资', '管理', '咨询', '贸易', '实业', '厂', '店']
+        if any(w in text for w in industry_words) and len(text) <= 8:
+            return True
+
+        return False
 
     def _is_liandong_company(self, name: str) -> bool:
         """判断是否是联东关联公司"""
