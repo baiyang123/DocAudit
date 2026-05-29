@@ -131,7 +131,7 @@ def detect_blanks_with_ai_first_layer(chunk: dict, contract_type: str = "") -> l
             "response_format": {"type": "json_object"}
         }
 
-        response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=30)
+        response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=60)
         response.raise_for_status()
         result = response.json()
         content = result["choices"][0]["message"]["content"].strip()
@@ -183,7 +183,7 @@ def detect_blanks_for_chunks(chunks: list, contract_type: str = "") -> dict:
     blanks_by_chunk = {}
 
     # 并发检测
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(chunks), 4)) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(chunks), 10)) as executor:
         futures = {
             executor.submit(detect_blanks_with_ai, chunk, contract_type): chunk
             for chunk in chunks
@@ -1405,7 +1405,7 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str, standpoint
 
     # 使用线程池并发审核
     chunk_results = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(total_chunks, 4)) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(total_chunks, 10)) as executor:
         # 提交所有任务
         future_to_chunk = {}
         for i, chunk in enumerate(chunks):
@@ -1717,7 +1717,7 @@ def detect_blanks_layer_one(chunk: dict, contract_type: str = "") -> list:
                 "temperature": 0.0,
                 "response_format": {"type": "json_object"}
             },
-            timeout=30
+            timeout=60
         )
         response.raise_for_status()
         result = response.json()
@@ -1807,7 +1807,7 @@ def detect_blanks_layer_two(candidates: list, contract_text: str, contract_type:
                 "temperature": 0.0,
                 "response_format": {"type": "json_object"}
             },
-            timeout=30
+            timeout=60
         )
         response.raise_for_status()
         result = response.json()
@@ -1859,7 +1859,7 @@ def detect_blanks_for_chunks_two_layer(chunks: list, contract_text: str, contrac
 
     # 第一层：并发扫描所有片段
     print(f"[两层判空] === 第一层：扫描候选项 ===")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(chunks), 4)) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(chunks), 10)) as executor:
         futures = {executor.submit(detect_blanks_layer_one, chunk, contract_type): chunk for chunk in chunks}
 
         for future in concurrent.futures.as_completed(futures):

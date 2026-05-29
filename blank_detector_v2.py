@@ -513,7 +513,7 @@ class BlankDetectorV2:
                     "response_format": {"type": "json_object"}
                 }
 
-                response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=30)
+                response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=60)
                 response.raise_for_status()
                 result = response.json()
                 content = result["choices"][0]["message"]["content"].strip()
