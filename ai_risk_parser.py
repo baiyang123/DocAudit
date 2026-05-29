@@ -63,6 +63,7 @@ def parse_ai_risks(text: str) -> List[Dict[str, Any]]:
     risks: List[Dict[str, Any]] = []
     current: Dict[str, Any] | None = None
     field = None
+    risk_counter = 0
 
     for raw_line in (text or "").splitlines():
         line = _clean(raw_line)
@@ -77,11 +78,15 @@ def parse_ai_risks(text: str) -> List[Dict[str, Any]]:
 
         level_match = re.search(r"风险等级[：:]?\s*【?([高中低])】?", line)
         source_line = re.search(r"风险来源[：:]\s*(.+?)(?:\s*\|\s*涉及条款[：:]\s*(.+))?$", line)
-        if level_match or source_line:
-            level = normalize_level(level_match.group(1) if level_match else line)
+        # 兜底：带编号的行中直接包含【高/中/低】
+        inline_level = re.search(r"【([高中低])】", line)
+
+        if level_match or source_line or (numbered and inline_level):
+            level = normalize_level(level_match.group(1) if level_match else (inline_level.group(1) if inline_level else line))
+            risk_counter += 1
             current = {
-                "id": f"ai-{len(risks) + 1}",
-                "title": f"AI风险 {len(risks) + 1}",
+                "id": f"ai-{risk_counter}",
+                "title": f"AI风险 {risk_counter}",
                 "level": level,
                 "description": "",
                 "suggestion": "",
@@ -114,4 +119,9 @@ def parse_ai_risks(text: str) -> List[Dict[str, Any]]:
         if field in ("clause", "description", "suggestion"):
             current[field] = (current.get(field, "") + "\n" + line).strip()
 
-    return [risk for risk in risks if risk.get("description") or risk.get("clause") or risk.get("suggestion")]
+    # 过滤并重新编号，确保连续
+    valid_risks = [risk for risk in risks if risk.get("description") or risk.get("clause") or risk.get("suggestion")]
+    for i, risk in enumerate(valid_risks):
+        risk["id"] = f"ai-{i + 1}"
+        risk["title"] = f"AI风险 {i + 1}"
+    return valid_risks

@@ -1,4 +1,5 @@
 # audit_engine.py
+import re
 import time
 import requests
 import concurrent.futures
@@ -7,6 +8,29 @@ from config import DEEPSEEK_API_KEY, DEEPSEEK_API_URL, LIANDONG_KNOWLEDGE
 
 # 测试模式：使用 Mock 响应（不需要实际 API 调用）
 USE_MOCK = False
+
+# 联东相关公司关键词
+LIANDONG_KEYWORDS = ["联东", "北京联东投资", "联东集团", "联东投资", "联东U谷", "联东物业"]
+
+
+def resolve_standpoint(contract_text: str, standpoint: str) -> tuple:
+    """
+    根据合同内容解析实际审查立场。
+    如果用户选了"联东方"但合同主体中没有联东相关方，不自动降级。
+    返回 (resolved_standpoint, requires_confirmation)
+    """
+    if standpoint == "neutral":
+        return "neutral", False
+
+    # 在合同前3000字符中查找甲乙方（通常在开头）
+    header_text = contract_text[:3000]
+    has_liandong = any(kw in header_text for kw in LIANDONG_KEYWORDS)
+
+    if standpoint == "liandong" and not has_liandong:
+        print(f"[立场] 合同主体未发现联东相关方，需要用户确认审查立场")
+        return standpoint, True
+
+    return standpoint, False
 
 # ==================== AI 判空配置 ====================
 
@@ -228,16 +252,63 @@ COMPLEMENTARY_PAIRS = [
 MAX_CHUNK_CHARS_OLD = 3000
 OVERLAP_CHARS = 300
 
-def build_audit_prompt(contract_text: str) -> str:
+def _get_standpoint_instruction(standpoint: str) -> str:
+    """根据审查立场返回对应的审核指令"""
+    instructions = {
+        "liandong": (
+            "【审查立场：联东方】\n"
+            "你代表联东集团（出租方/甲方/园区运营方）的利益进行审核。\n"
+            "重点关注以下方面：\n"
+            "- 租金、物业费等费用条款是否有利于联东，是否存在漏收、迟收风险\n"
+            "- 违约责任是否对等，对方违约时联东的保护是否充分\n"
+            "- 合同解除权是否有利于联东，退出机制是否完善\n"
+            "- 免责条款是否过度偏向对方，是否损害联东权益\n"
+            "- 对方资质、履约能力是否充分约束\n"
+            "- 知识产权、商业秘密等是否得到保护\n"
+            "- 合同期限、续约条件是否对联东有利\n"
+            "修改建议应以维护联东利益为出发点。"
+        ),
+        "counterparty": (
+            "【审查立场：相对方】\n"
+            "你代表合同相对方（承租方/乙方/供应商等）的利益进行审核。\n"
+            "重点关注以下方面：\n"
+            "- 租金、费用是否合理，是否存在隐性收费或不合理涨价\n"
+            "- 联东的违约责任是否明确，相对方的索赔权是否充分\n"
+            "- 合同解除条件是否公平，是否给予相对方合理的退出权\n"
+            "- 交付标准、服务承诺是否明确可执行\n"
+            "- 免责条款是否过度偏向联东，损害相对方权益\n"
+            "- 争议解决方式是否公平中立\n"
+            "修改建议应以维护相对方利益为出发点。"
+        ),
+        "neutral": (
+            "【审查立场：中立】\n"
+            "你以中立的第三方视角进行审核，兼顾合同双方的利益平衡。\n"
+            "重点关注以下方面：\n"
+            "- 权利义务是否对等，是否存在严重失衡的条款\n"
+            "- 违约责任是否公平合理\n"
+            "- 合同条款是否清晰明确，避免歧义\n"
+            "- 是否存在违反法律强制性规定的条款\n"
+            "- 争议解决机制是否合理\n"
+            "修改建议应促进合同的公平性和可执行性。"
+        )
+    }
+    return instructions.get(standpoint, instructions["liandong"])
+
+
+def build_audit_prompt(contract_text: str, standpoint: str = "liandong") -> str:
     max_len = 8000
     truncated_text = contract_text[:max_len]
     if len(contract_text) > max_len:
         truncated_text += "\n...(合同过长，已截取前8000字符)"
     print(f"[提示词] 原始文本长度：{len(contract_text)}，截取后长度：{len(truncated_text)}")
 
+    standpoint_instruction = _get_standpoint_instruction(standpoint)
+
     prompt = f"""
 你是一位资深的合同审核专家，精通中国《民法典》、《公司法》等法律法规及商业惯例。
 请严格按照以下要求对用户上传的合同文本进行全面审核。
+
+{standpoint_instruction}
 
 【审核任务】
 基于通用法律常识和商业惯例，识别合同中的潜在风险，并给出修改建议。
@@ -284,15 +355,20 @@ def build_audit_prompt(contract_text: str) -> str:
     print(f"[提示词] 构建完成，总长度：{len(prompt)} 字符")
     return prompt
 
-def build_summary_prompt(chunk_results: list) -> str:
+def build_summary_prompt(chunk_results: list, standpoint: str = "liandong") -> str:
     """构建汇总提示词"""
     results_text = "\n\n".join([f"【片段 {i+1} 审核结果】\n{result}" for i, result in enumerate(chunk_results)])
-    
+
+    standpoint_names = {"liandong": "联东方", "counterparty": "相对方", "neutral": "中立"}
+    standpoint_label = standpoint_names.get(standpoint, "联东方")
+
     prompt = f"""
 你是一位资深的合同审核专家，精通中国《民法典》及商业惯例，并且熟悉联东园区的业务规则。
 
+{_get_standpoint_instruction(standpoint)}
+
 【任务】
-请基于以下各个片段的审核结果，生成一份完整的、统一的合同审核报告。
+请基于以下各个片段的审核结果，生成一份完整的、统一的合同审核报告（审查立场：{standpoint_label}）。
 
 【片段审核结果汇总】
 {results_text}
@@ -304,13 +380,17 @@ def build_summary_prompt(chunk_results: list) -> str:
 
 # 风险审核
 
-1. **风险来源：【高/中/低】常识/联东业务经验 | 涉及条款：`条款内容`**
-**风险描述：** 具体描述
-**修改建议：** 具体建议
+1. **风险等级：【高/中/低】**
+**法律依据：** 《民法典》第XX条 / 商业惯例（请具体到条款号）
+**涉及条款：`原合同内容`**
+**风险描述：** 具体描述风险内容
+**修改建议：** 具体建议修改方案
 
-2. **风险来源：【高/中/低】常识/联东业务经验 | 涉及条款：`条款内容`**
-**风险描述：** 具体描述
-**修改建议：** 具体建议
+2. **风险等级：【高/中/低】**
+**法律依据：** 《民法典》第XX条 / 商业惯例
+**涉及条款：`原合同内容`**
+**风险描述：** 具体描述风险内容
+**修改建议：** 具体建议修改方案
 
 # 总体审核意见
 
@@ -973,7 +1053,16 @@ def split_contract(text: str) -> list:
     print(f"[切分] 完成，共生成 {len(chunks)} 个片段")
     return chunks
 
-def call_deepseek_api(prompt: str) -> str:
+def _get_system_message(standpoint: str = "liandong") -> str:
+    standpoint_msgs = {
+        "liandong": "你是一个专业的法务审核助手，代表联东集团（出租方/甲方/园区运营方）的利益，擅长合同风险分析和给出修改建议。",
+        "counterparty": "你是一个专业的法务审核助手，代表合同相对方（承租方/乙方/供应商等）的利益，擅长合同风险分析和给出修改建议。",
+        "neutral": "你是一个专业的法务审核助手，以中立第三方视角审核合同，兼顾双方利益平衡，擅长合同风险分析和给出修改建议。"
+    }
+    return standpoint_msgs.get(standpoint, standpoint_msgs["liandong"])
+
+
+def call_deepseek_api(prompt: str, standpoint: str = "liandong") -> str:
     if USE_MOCK:
         return """一、风险审核明细
 1. 风险等级：【中】- 【风险来源：常识】- 涉及条款：租金支付
@@ -1000,7 +1089,7 @@ def call_deepseek_api(prompt: str) -> str:
     payload = {
         "model": "deepseek-chat",
         "messages": [
-            {"role": "system", "content": "你是一个专业的法务审核助手，擅长合同风险分析和给出修改建议。"},
+            {"role": "system", "content": _get_system_message(standpoint)},
             {"role": "user", "content": prompt}
         ],
         "temperature": 0.1,
@@ -1025,7 +1114,7 @@ def call_deepseek_api(prompt: str) -> str:
         print(f"[API] 响应解析异常：{str(e)}")
         raise HTTPException(status_code=500, detail=f"解析 DeepSeek API 响应失败：{str(e)}")
 
-def call_deepseek_api_stream(prompt: str):
+def call_deepseek_api_stream(prompt: str, standpoint: str = "liandong"):
     if USE_MOCK:
         print("[API] 使用 Mock 模式（测试）")
         mock_response = """一、风险审核明细
@@ -1057,7 +1146,7 @@ def call_deepseek_api_stream(prompt: str):
     payload = {
         "model": "deepseek-chat",
         "messages": [
-            {"role": "system", "content": "你是一个专业的法务审核助手，擅长合同风险分析和给出修改建议。"},
+            {"role": "system", "content": _get_system_message(standpoint)},
             {"role": "user", "content": prompt}
         ],
         "temperature": 0.1,
@@ -1093,15 +1182,15 @@ def call_deepseek_api_stream(prompt: str):
         print(f"[API] 流式请求异常：{str(e)}")
         raise HTTPException(status_code=500, detail=f"调用 DeepSeek API 失败：{str(e)}")
 
-def audit_chunk(chunk_text: str, chunk_index: int, total_chunks: int) -> str:
+def audit_chunk(chunk_text: str, chunk_index: int, total_chunks: int, standpoint: str = "liandong") -> str:
     """审核单个片段"""
     print(f"[分拆审核] 正在分析第 {chunk_index+1} 个片段，共 {total_chunks} 个片段")
-    prompt = build_audit_prompt(chunk_text)
-    result = call_deepseek_api(prompt)
+    prompt = build_audit_prompt(chunk_text, standpoint)
+    result = call_deepseek_api(prompt, standpoint)
     print(f"[分拆审核] 第 {chunk_index+1} 个片段审核完成")
     return result
 
-def audit_contract(file_content: bytes, filename: str) -> str:
+def audit_contract(file_content: bytes, filename: str, standpoint: str = "liandong") -> str:
     from document_parser import extract_contract_text
     print(f"[审核流程] 开始处理文件：{filename}")
     # 1. 提取文本
@@ -1111,13 +1200,13 @@ def audit_contract(file_content: bytes, filename: str) -> str:
         raise HTTPException(status_code=400, detail="文件内容过少或无法解析，请检查文件是否完整。")
     print(f"[审核流程] 文本提取成功，长度：{len(contract_text)} 字符")
     # 2. 构建提示词
-    prompt = build_audit_prompt(contract_text)
+    prompt = build_audit_prompt(contract_text, standpoint)
     # 3. 调用API
-    result = call_deepseek_api(prompt)
+    result = call_deepseek_api(prompt, standpoint)
     print(f"[审核流程] 审核完成，结果长度：{len(result)} 字符")
     return result
 
-def audit_contract_with_rules(file_content: bytes, filename: str) -> dict:
+def audit_contract_with_rules(file_content: bytes, filename: str, standpoint: str = "liandong") -> dict:
     from document_parser import extract_contract_text
     from rules import run_rule_audit
     
@@ -1137,16 +1226,16 @@ def audit_contract_with_rules(file_content: bytes, filename: str) -> dict:
     
     # 3. LLM 审核
     print(f"[审核流程] 开始 LLM 审核...")
-    prompt = build_audit_prompt(contract_text)
-    llm_result = call_deepseek_api(prompt)
+    prompt = build_audit_prompt(contract_text, standpoint)
+    llm_result = call_deepseek_api(prompt, standpoint)
     print(f"[审核流程] LLM 审核完成，结果长度：{len(llm_result)} 字符")
-    
+
     return {
         "rule_audit": rule_results,
         "llm_audit": llm_result
     }
 
-def audit_contract_stream_with_rules(file_content: bytes, filename: str):
+def audit_contract_stream_with_rules(file_content: bytes, filename: str, standpoint: str = "liandong"):
     from document_parser import extract_contract_text
     from rules import run_rule_audit
     
@@ -1190,15 +1279,15 @@ def audit_contract_stream_with_rules(file_content: bytes, filename: str):
     
     # 3. LLM 审核（流式输出）
     print(f"[审核流程] 开始 LLM 审核...")
-    prompt = build_audit_prompt(contract_text)
-    
+    prompt = build_audit_prompt(contract_text, standpoint)
+
     yield "<h3>🤖 AI 智能审核结果</h3>"
-    
-    for chunk in call_deepseek_api_stream(prompt):
+
+    for chunk in call_deepseek_api_stream(prompt, standpoint):
         chunk_html = chunk.replace("\n", "<br>")
         yield chunk_html
 
-def audit_contract_chunked_stream(file_content: bytes, filename: str):
+def audit_contract_chunked_stream(file_content: bytes, filename: str, standpoint: str = "liandong"):
     """
     分拆审核流式接口
     1. 切分合同为多个片段
@@ -1302,8 +1391,8 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
     # 如果只有一个片段，直接审核
     if total_chunks == 1:
         yield "<h3>🤖 AI 智能审核结果</h3>"
-        prompt = build_audit_prompt(contract_text)
-        for chunk in call_deepseek_api_stream(prompt):
+        prompt = build_audit_prompt(contract_text, standpoint)
+        for chunk in call_deepseek_api_stream(prompt, standpoint):
             chunk_html = chunk.replace("\n", "<br>")
             yield chunk_html
         return
@@ -1321,7 +1410,7 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
         future_to_chunk = {}
         for i, chunk in enumerate(chunks):
             chunk_content = chunk["content"] if isinstance(chunk, dict) else chunk
-            future = executor.submit(audit_chunk, chunk_content, i, total_chunks)
+            future = executor.submit(audit_chunk, chunk_content, i, total_chunks, standpoint)
             future_to_chunk[future] = i
 
         # 收集结果
@@ -1349,10 +1438,10 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str):
     yield "<p>正在生成汇总报告...</p>"
     yield "</div>"
     
-    summary_prompt = build_summary_prompt(chunk_results)
-    
+    summary_prompt = build_summary_prompt(chunk_results, standpoint)
+
     # 6. 流式输出汇总结果
-    for chunk in call_deepseek_api_stream(summary_prompt):
+    for chunk in call_deepseek_api_stream(summary_prompt, standpoint):
         chunk_html = chunk.replace("\n", "<br>")
         yield chunk_html
     
@@ -1441,7 +1530,7 @@ def extract_document_sections(file_content: bytes, filename: str) -> List[Dict[s
         return [{"title": "全文", "paragraph_index": 0, "content": "提取失败", "start": 0, "end": 0}]
 
 
-def audit_contract_with_location(file_content: bytes, filename: str) -> Dict[str, Any]:
+def audit_contract_with_location(file_content: bytes, filename: str, standpoint: str = "liandong") -> Dict[str, Any]:
     """
     带位置信息的合同审核
     返回结构化的审核结果，包含位置标记
@@ -1463,8 +1552,11 @@ def audit_contract_with_location(file_content: bytes, filename: str) -> Dict[str
         print(f"[审核流程] 审核分段: {section['title']}")
 
         # 构建提示词
+        standpoint_instruction = _get_standpoint_instruction(standpoint)
         prompt = f"""
 你是一位资深的合同审核专家，精通中国《民法典》及商业惯例，并且熟悉联东园区的业务规则。
+
+{standpoint_instruction}
 
 【审核任务】
 请对以下合同段落进行审核，识别风险点并给出修改建议。
@@ -1495,7 +1587,7 @@ def audit_contract_with_location(file_content: bytes, filename: str) -> Dict[str
 
         try:
             # 调用LLM
-            llm_result = call_deepseek_api(prompt)
+            llm_result = call_deepseek_api(prompt, standpoint)
 
             # 解析结果（简单处理，实际应该让LLM直接返回JSON）
             issues = []
