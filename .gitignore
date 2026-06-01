@@ -26,8 +26,12 @@ ENV/
 Thumbs.db
 
 # Project specific
-# 不再忽略 test/ 目录和文档文件，以便追踪合同模板和测试文档
-Figma UI Redesign Proposal/
+test/               # 测试数据和合同样本（可能包含敏感信息）
+temp/               # 临时文件
+.backup/            # 备份文件夹
+__pycache__/        # Python 缓存（根目录）
+.antigravitycli/    # Antigravity CLI 工具
+archive/figma_ui_design/  # Figma UI 设计归档
 
 # Environment
 .env
