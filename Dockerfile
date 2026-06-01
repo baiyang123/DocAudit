@@ -2,7 +2,13 @@ FROM python:3.9-slim
 
 WORKDIR /app
 
-# 安装依赖
+# 安装系统依赖（包括 Tesseract OCR）
+RUN apt-get update && \
+    apt-get install -y tesseract-ocr tesseract-ocr-chi-sim && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# 安装 Python 依赖
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

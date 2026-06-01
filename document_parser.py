@@ -1,10 +1,30 @@
 # document_parser.py
 import os
+import sys
 from io import BytesIO
 from docx import Document
 import PyPDF2
 from PIL import Image
 import pytesseract
+
+# 配置 Tesseract 路径（Windows 环境需要）
+if sys.platform == "win32":
+    # Windows 环境下，尝试从常见位置查找 tesseract
+    possible_paths = [
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        r"C:\Users\{}\AppData\Local\Programs\Tesseract-OCR\tesseract.exe".format(os.getenv("USERNAME", "")),
+    ]
+    for path in possible_paths:
+        if os.path.exists(path):
+            pytesseract.pytesseract.tesseract_cmd = path
+            print(f"[OCR配置] 找到 Tesseract: {path}")
+            break
+    else:
+        # 如果没有找到，尝试使用系统 PATH
+        print("[OCR配置] 未找到 Tesseract，将使用系统 PATH")
+
+# Docker/Linux 环境下 tesseract 通常在 /usr/bin/tesseract
 
 def extract_text_from_docx(file_content: bytes) -> str:
     print(f"[DOCX解析] 开始解析docx文件，大小：{len(file_content)} 字节")
