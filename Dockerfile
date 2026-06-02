@@ -19,7 +19,7 @@ COPY . .
 RUN mkdir -p templates/contract_templates temp
 
 # 暴露端口
-EXPOSE 8000
+EXPOSE 8080
 
 # 启动服务
 CMD ["python", "run.py"]
