@@ -557,6 +557,7 @@ async def audit_contract_stream(
     main_contract: Optional[UploadFile] = File(None),
     template_path: Optional[str] = Form(None),
     contract_category: Optional[str] = Form(None),
+    skip_party_check: Optional[str] = Form(None),
 ):
     """
     流式审核接口 - 返回JSON���式的进度更新
@@ -669,7 +670,34 @@ async def audit_contract_stream(
             yield f"data: {json.dumps({'type': 'extract_text_complete', 'message': f'文本提取完成，共 {len(contract_text)} 字符', 'progress': 40})}\n\n"
             await asyncio.sleep(0.1)
 
-            # 4. 抬头对比（如果有上传主合同）
+            # 4. 检测联东相关方（如果用户未确认跳过）
+            if not skip_party_check:
+                from app.core.audit_engine import LIANDONG_KEYWORDS
+                header_text = contract_text[:3000]
+                has_liandong = any(kw in header_text for kw in LIANDONG_KEYWORDS)
+
+                if not has_liandong:
+                    # 没有检测到联东相关方，提取合同主体供用户选择
+                    validator = CompanyValidator(TIANYANCHA_API_TOKEN)
+                    parties = validator.extract_party_info_from_text(contract_text)
+
+                    # 提取主体名称列表（去重）
+                    party_names = []
+                    seen = set()
+                    for party in parties:
+                        name = party.get('name', '').strip()
+                        if name and name not in seen and len(name) > 2:
+                            seen.add(name)
+                            party_names.append(name)
+
+                    if party_names:
+                        yield f"data: {json.dumps({'type': 'party_selection_required', 'message': '未在合同中识别到联东相关方，请选择本次审查所代表的合同主体', 'parties': party_names}, ensure_ascii=False)}\n\n"
+                        return
+                    else:
+                        # 无法提取主体，继续审核（使用默认立场）
+                        print(f'API: 无法提取合同主体，使用默认联东方立场')
+
+            # 5. 抬头对比（如果有上传主合同）
             if main_contract_content:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'header_comparison', 'message': '正在对比抬头信息...', 'progress': 45})}\n\n"
                 await asyncio.sleep(0.1)
