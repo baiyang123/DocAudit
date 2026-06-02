@@ -837,6 +837,58 @@ async def audit_contract_stream(
                     for risk in ai_risks:
                         attach_docx_location(risk, content, filename, "clause", "description")
 
+                    # 空白项检测（模板模式也需要检测空白项）
+                    yield f"data: {json.dumps({'type': 'progress', 'step': 'blank_detection', 'message': '正在检测空白项...', 'progress': 85})}\n\n"
+                    await asyncio.sleep(0.1)
+
+                    # 推断合同类型
+                    contract_type = ""
+                    if "保安" in filename:
+                        contract_type = "保安服务合同"
+                    elif "物业" in filename:
+                        contract_type = "物业服务合同"
+                    elif "租赁" in filename:
+                        contract_type = "租赁合同"
+
+                    # 使用V2检测器：规则检测 + AI筛选
+                    blank_detection_result = blank_detector_v2.detect(content, filename, contract_type)
+                    detected_blanks = blank_detection_result.get("blanks", [])
+
+                    # 转换为前端期望的格式
+                    formatted_blanks = []
+                    for blank in detected_blanks:
+                        field = blank.get('field', '未知字段')
+                        reason = blank.get('reason', '')
+                        position = blank.get('position', '')
+
+                        desc_parts = [field]
+                        if reason:
+                            desc_parts.append(f": {reason}")
+                        if position:
+                            desc_parts.append(f"（{position}）")
+                        description = "".join(desc_parts)
+
+                        formatted_blank = {
+                            'description': description,
+                            'location': {
+                                'type': blank.get('location', {}).get('type', 'ai_detected'),
+                                'text': blank.get('current', ''),
+                                'position': blank.get('position', ''),
+                                'confidence': blank.get('confidence', '中'),
+                                'source': blank.get('source', 'ai'),
+                                'field': field,
+                                'paragraph_index': blank.get('location', {}).get('paragraph_index'),
+                                'table_index': blank.get('location', {}).get('table_index'),
+                                'row': blank.get('location', {}).get('row'),
+                                'col': blank.get('location', {}).get('col')
+                            }
+                        }
+                        formatted_blanks.append(formatted_blank)
+
+                    # 发送空白检测结果
+                    yield f"data: {json.dumps({'type': 'blank_detection', 'progress': 90, 'blanks': formatted_blanks, 'count': len(formatted_blanks)})}\n\n"
+                    await asyncio.sleep(0.1)
+
                     # 保存session
                     session_id = str(uuid.uuid4())
                     document_editor.save_temp_file(content, session_id, filename)
