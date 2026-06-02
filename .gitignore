@@ -31,7 +31,8 @@ temp/               # 临时文件
 .backup/            # 备份文件夹
 __pycache__/        # Python 缓存（根目录）
 .antigravitycli/    # Antigravity CLI 工具
-archive/figma_ui_design/  # Figma UI 设计归档
+# Figma UI design archive
+archive/figma_ui_design/
 
 # Environment
 .env
