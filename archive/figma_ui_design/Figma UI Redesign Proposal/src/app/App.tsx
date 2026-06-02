@@ -958,7 +958,7 @@ export default function App() {
                   >
                     <FileText className={`size-5 ${auditMode === "template" ? "text-[#2563eb]" : "text-[#64748b]"}`} />
                     <div>
-                      <span className="font-bold text-sm text-[#0f172a] block">模板校验</span>
+                      <span className="font-bold text-sm text-[#0f172a] block">主合同审核</span>
                       <span className="text-xs text-[#64748b] mt-1 block leading-normal">校验套用合规性</span>
                     </div>
                   </button>
@@ -973,7 +973,7 @@ export default function App() {
                   >
                     <FileCheck className={`size-5 ${auditMode === "rule" ? "text-[#2563eb]" : "text-[#64748b]"}`} />
                     <div>
-                      <span className="font-bold text-sm text-[#0f172a] block">规则审核</span>
+                      <span className="font-bold text-sm text-[#0f172a] block">补充协议审核</span>
                       <span className="text-xs text-[#64748b] mt-1 block leading-normal">补充协议条款审核</span>
                     </div>
                   </button>

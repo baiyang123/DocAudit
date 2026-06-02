@@ -64,6 +64,12 @@ assets_dir = os.path.join(BASE_DIR, "templates", "assets")
 os.makedirs(assets_dir, exist_ok=True)
 app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
+# 处理 favicon 请求 - 直接返回文件
+from fastapi.responses import FileResponse
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return FileResponse(os.path.join(assets_dir, "favicon.ico"))
+
 TEMPLATE_PATH = os.path.join(BASE_DIR, "templates", "index.html")
 
 @app.get("/", response_class=HTMLResponse)
@@ -489,7 +495,7 @@ async def detect_blanks_v4(
     返回按置信度分类的空白项
     """
     import json
-    from document_parser import extract_contract_text
+    from app.parsers.document_parser import extract_contract_text
 
     print(f"\n[API] V4空白项检测：{file.filename}, 类型: {contract_type}")
 
@@ -571,8 +577,8 @@ async def audit_contract_stream(
     selected_standpoint = raw_standpoint.replace("!confirmed", "")
 
     import json
-    from document_parser import extract_contract_text
-    from rules import run_rule_audit
+    from app.parsers.document_parser import extract_contract_text
+    from app.core.rules import run_rule_audit
 
     # 确定使用的规则分类
     # 优先级：contract_category参数 > 从template_path提取 > None(使用默认规则)
@@ -668,7 +674,7 @@ async def audit_contract_stream(
             await asyncio.sleep(0.1)
 
             # 4. 审查立场检测
-            from audit_engine import resolve_standpoint
+            from app.core.audit_engine import resolve_standpoint
             resolved_standpoint, requires_standpoint_confirmation = resolve_standpoint(contract_text, selected_standpoint)
             if requires_standpoint_confirmation and not standpoint_confirmed_bool:
                 yield f"data: {json.dumps({'type': 'standpoint_required', 'message': '未在合同中识别到联东相关主体。为避免审查方向偏差，请选择本次代表哪一方审查。', 'standpoint': selected_standpoint, 'options': ['liandong', 'counterparty', 'neutral']}, ensure_ascii=False)}\n\n"
@@ -808,7 +814,7 @@ async def audit_contract_stream(
             await asyncio.sleep(0.1)
 
             # 智能切分用于后续审核
-            from audit_engine import smart_split_contract_with_tables
+            from app.core.audit_engine import smart_split_contract_with_tables
             chunks = smart_split_contract_with_tables(content, filename)
             total_chunks = len(chunks)
 
@@ -820,7 +826,7 @@ async def audit_contract_stream(
             chunk_results = [None] * total_chunks  # 预分配结果数组
             start_time = time.time()
 
-            from audit_engine import build_audit_prompt, call_deepseek_api
+            from app.core.audit_engine import build_audit_prompt, call_deepseek_api
 
             def audit_chunk_with_index(chunk_info):
                 """审核单个片段，返回 (index, result)"""
@@ -849,8 +855,9 @@ async def audit_contract_stream(
 
                 # 收集完成的结果
                 for future in concurrent.futures.as_completed(futures):
+                    index = futures[future]  # 先获取 index，避免异常时无法访问
                     try:
-                        index, result, chunk_title = future.result()
+                        _, result, chunk_title = future.result()
                         chunk_results[index] = result  # 按原始顺序存储
                     except Exception as e:
                         # 单个片段失败不影响其他片段
@@ -869,7 +876,7 @@ async def audit_contract_stream(
             # 7. 汇总结果
             if total_chunks > 1:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'summary', 'message': '正在生成汇总报告...', 'progress': 95})}\n\n"
-                from audit_engine import build_summary_prompt, call_deepseek_api_stream
+                from app.core.audit_engine import build_summary_prompt, call_deepseek_api_stream
                 summary_prompt = build_summary_prompt(chunk_results, resolved_standpoint)
 
                 # 流式输出汇总

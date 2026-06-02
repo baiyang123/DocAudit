@@ -766,7 +766,7 @@ def smart_split_contract_with_tables(file_content: bytes, filename: str) -> list
 
     返回: [{"title": "...", "content": "...", "type": "section/table", ...}, ...]
     """
-    from document_parser import extract_contract_with_tables
+    from app.parsers.document_parser import extract_contract_with_tables
 
     print(f"\n{'='*60}")
     print(f"[智能拆分] 开始拆分合同：{filename}")
@@ -1191,7 +1191,7 @@ def audit_chunk(chunk_text: str, chunk_index: int, total_chunks: int, standpoint
     return result
 
 def audit_contract(file_content: bytes, filename: str, standpoint: str = "liandong") -> str:
-    from document_parser import extract_contract_text
+    from app.parsers.document_parser import extract_contract_text
     print(f"[审核流程] 开始处理文件：{filename}")
     # 1. 提取文本
     contract_text = extract_contract_text(file_content, filename)
@@ -1207,8 +1207,8 @@ def audit_contract(file_content: bytes, filename: str, standpoint: str = "liando
     return result
 
 def audit_contract_with_rules(file_content: bytes, filename: str, standpoint: str = "liandong") -> dict:
-    from document_parser import extract_contract_text
-    from rules import run_rule_audit
+    from app.parsers.document_parser import extract_contract_text
+    from app.core.rules import run_rule_audit
     
     print(f"[审核流程] 开始处理文件：{filename}")
     
@@ -1236,8 +1236,8 @@ def audit_contract_with_rules(file_content: bytes, filename: str, standpoint: st
     }
 
 def audit_contract_stream_with_rules(file_content: bytes, filename: str, standpoint: str = "liandong"):
-    from document_parser import extract_contract_text
-    from rules import run_rule_audit
+    from app.parsers.document_parser import extract_contract_text
+    from app.core.rules import run_rule_audit
     
     print(f"[审核流程] 开始处理文件(流式)：{filename}")
     
@@ -1294,8 +1294,8 @@ def audit_contract_chunked_stream(file_content: bytes, filename: str, standpoint
     2. 并发审核所有片段
     3. 汇总结果并流式输出
     """
-    from document_parser import extract_contract_text
-    from rules import run_rule_audit
+    from app.parsers.document_parser import extract_contract_text
+    from app.core.rules import run_rule_audit
     
     print(f"[分拆审核] 开始处理文件：{filename}")
     

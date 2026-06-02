@@ -5,7 +5,7 @@ import re
 import json
 import os
 from typing import List, Dict, Any
-from audit_locations import attach_docx_location
+from app.parsers.audit_locations import attach_docx_location
 
 class Rule:
     """规则类"""

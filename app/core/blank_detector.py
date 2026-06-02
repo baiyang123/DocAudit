@@ -445,7 +445,7 @@ class BlankDetectorV4:
             }
 
         # 提取合同文本供AI使用
-        from document_parser import extract_contract_text
+        from app.parsers.document_parser import extract_contract_text
         contract_text = extract_contract_text(content, filename)
 
         # 阶段2：AI审核并分类

@@ -545,7 +545,7 @@ class BlankDetectorV2:
         blanks = self.detect_from_template_rules(content, filename)
 
         # 提取文本供AI使用
-        from document_parser import extract_contract_text
+        from app.parsers.document_parser import extract_contract_text
         contract_text = extract_contract_text(content, filename)
 
         # 第二阶段：AI筛选
