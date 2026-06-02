@@ -6,14 +6,6 @@ import { Progress } from "./components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { Alert, AlertDescription } from "./components/ui/alert";
 import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogCancel,
-} from "./components/ui/alert-dialog";
-import {
   Drawer,
   DrawerClose,
   DrawerContent,
@@ -28,7 +20,6 @@ import {
   Upload,
   CheckCircle2,
   AlertCircle,
-  AlertTriangle,
   FileCheck,
   Download,
   RefreshCw,
@@ -93,9 +84,8 @@ export default function App() {
   const [auditMode, setAuditMode] = useState<AuditMode>("template");
   const [selectedRuleCategory, setSelectedRuleCategory] = useState<RuleCategory>(null);
   const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null);
-  const [auditStandpoint, setAuditStandpoint] = useState<AuditStandpoint>("liandong");
-  const [standpointDialogOpen, setStandpointDialogOpen] = useState(false);
-  const [pendingStandpoint, setPendingStandpoint] = useState<AuditStandpoint>("neutral");
+  // 默认联东方立场，不需要选择
+  const auditStandpoint: AuditStandpoint = "liandong";
 
   // 接口获取与进度数据
   const [templateCategories, setTemplateCategories] = useState<any[]>([]);
@@ -316,7 +306,7 @@ export default function App() {
   };
 
   // 上传与流式审核控制逻辑
-  const handleStartAudit = async (fileToUpload?: File, overrideStandpoint?: AuditStandpoint, skipStandpointCheck?: boolean) => {
+  const handleStartAudit = async (fileToUpload?: File) => {
     const targetFile = fileToUpload || uploadedFile;
     if (!targetFile) {
       toast.error("请先选择或拖拽合同文件！");
@@ -359,9 +349,6 @@ export default function App() {
       };
       formData.append("contract_category", categoryMap[selectedRuleCategory] || selectedRuleCategory);
     }
-
-    const finalStandpoint = overrideStandpoint || auditStandpoint;
-    formData.append("standpoint", skipStandpointCheck ? `${finalStandpoint}!confirmed` : finalStandpoint);
 
     try {
       const response = await fetch("/api/audit/stream", {
@@ -455,11 +442,6 @@ export default function App() {
                   applyServerProgress(data.progress);
                   break;
 
-                case "standpoint_required":
-                  setIsAuditing(false);
-                  setPendingStandpoint("neutral");
-                  setStandpointDialogOpen(true);
-                  break;
 
                 case "header_comparison":
                   if (data.skipped) {
@@ -497,7 +479,7 @@ export default function App() {
                 }
 
                 case "chunks_all_complete":
-                  updateStep("audit_chunk", "completed", "AI 扫描全部通过");
+                  updateStep("audit_chunk", "completed", "AI审核全部完成");
                   applyServerProgress(data.progress);
                   break;
 
@@ -740,59 +722,6 @@ export default function App() {
     <div className="h-screen bg-[#f8fafc] text-[#334155] font-sans flex flex-col antialiased overflow-hidden">
       <Toaster position="top-right" richColors />
 
-      {/* 审查立场确认弹窗 */}
-      <AlertDialog open={standpointDialogOpen} onOpenChange={setStandpointDialogOpen}>
-        <AlertDialogContent className="sm:max-w-md">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="text-base flex items-center gap-2">
-              <AlertTriangle className="size-5 text-amber-500" />
-              未识别到联东相关主体
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-sm text-[#64748b] leading-relaxed pt-1">
-              系统未在合同中找到联东关联方。为避免审查方向偏差，请选择本次审查所代表的立场。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-
-          <div className="grid grid-cols-3 gap-2 py-2">
-            {[
-              { id: "liandong" as AuditStandpoint, label: "联东方", desc: "坚持原立场" },
-              { id: "counterparty" as AuditStandpoint, label: "相对方", desc: "对方视角" },
-              { id: "neutral" as AuditStandpoint, label: "中立", desc: "双方平衡" },
-            ].map(opt => (
-              <button
-                key={opt.id}
-                onClick={() => setPendingStandpoint(opt.id)}
-                className={`flex flex-col gap-1 rounded-xl border p-3 text-center transition-all ${
-                  pendingStandpoint === opt.id
-                    ? "border-[#2563eb] bg-[#eff6ff]/60 shadow-sm"
-                    : "border-[#e2e8f0] bg-white hover:bg-[#f8fafc]"
-                }`}
-              >
-                <span className={`text-xs font-bold ${pendingStandpoint === opt.id ? "text-[#2563eb]" : "text-[#0f172a]"}`}>
-                  {opt.label}
-                </span>
-                <span className="text-[10px] text-[#94a3b8] leading-tight">{opt.desc}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="flex justify-end gap-2 pt-1">
-            <AlertDialogCancel className="h-9 px-4 text-xs rounded-lg">取消审核</AlertDialogCancel>
-            <Button
-              size="sm"
-              className="h-9 px-5 text-xs rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8]"
-              onClick={() => {
-                setAuditStandpoint(pendingStandpoint);
-                setStandpointDialogOpen(false);
-                handleStartAudit(undefined, pendingStandpoint, true);
-              }}
-            >
-              确认并继续审核
-            </Button>
-          </div>
-        </AlertDialogContent>
-      </AlertDialog>
-
       {/* 顶部常驻极简工作台导航 */}
       <header className="sticky top-0 z-50 border-b border-[#e2e8f0] bg-white px-6 py-3.5 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2.5">
@@ -959,7 +888,7 @@ export default function App() {
                     <FileText className={`size-5 ${auditMode === "template" ? "text-[#2563eb]" : "text-[#64748b]"}`} />
                     <div>
                       <span className="font-bold text-sm text-[#0f172a] block">主合同审核</span>
-                      <span className="text-xs text-[#64748b] mt-1 block leading-normal">校验套用合规性</span>
+                      <span className="text-xs text-[#64748b] mt-1 block leading-normal">模板填写项审核</span>
                     </div>
                   </button>
 
@@ -980,50 +909,10 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 审查立场选择 */}
-              <div>
-                <h2 className="text-sm font-bold text-[#0f172a] uppercase tracking-wider mb-3.5">2. 审查立场</h2>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    onClick={() => setAuditStandpoint("liandong")}
-                    className={`flex flex-col gap-1.5 rounded-xl border p-3 text-center transition-all hover:bg-[#f8fafc] ${
-                      auditStandpoint === "liandong"
-                        ? "border-[#2563eb] bg-[#eff6ff]/30"
-                        : "border-[#e2e8f0] bg-white"
-                    }`}
-                  >
-                    <span className={`text-xs font-bold ${auditStandpoint === "liandong" ? "text-[#2563eb]" : "text-[#0f172a]"}`}>联东方</span>
-                    <span className="text-[10px] text-[#64748b] leading-tight">维护联东利益</span>
-                  </button>
-                  <button
-                    onClick={() => setAuditStandpoint("counterparty")}
-                    className={`flex flex-col gap-1.5 rounded-xl border p-3 text-center transition-all hover:bg-[#f8fafc] ${
-                      auditStandpoint === "counterparty"
-                        ? "border-[#2563eb] bg-[#eff6ff]/30"
-                        : "border-[#e2e8f0] bg-white"
-                    }`}
-                  >
-                    <span className={`text-xs font-bold ${auditStandpoint === "counterparty" ? "text-[#2563eb]" : "text-[#0f172a]"}`}>相对方</span>
-                    <span className="text-[10px] text-[#64748b] leading-tight">维护对方利益</span>
-                  </button>
-                  <button
-                    onClick={() => setAuditStandpoint("neutral")}
-                    className={`flex flex-col gap-1.5 rounded-xl border p-3 text-center transition-all hover:bg-[#f8fafc] ${
-                      auditStandpoint === "neutral"
-                        ? "border-[#2563eb] bg-[#eff6ff]/30"
-                        : "border-[#e2e8f0] bg-white"
-                    }`}
-                  >
-                    <span className={`text-xs font-bold ${auditStandpoint === "neutral" ? "text-[#2563eb]" : "text-[#0f172a]"}`}>中立</span>
-                    <span className="text-[10px] text-[#64748b] leading-tight">双方利益平衡</span>
-                  </button>
-                </div>
-              </div>
-
               {/* 模板审查模式列表 */}
               {auditMode === "template" && (
                 <div className="space-y-3 flex-1 flex flex-col min-h-0 border-t border-[#e2e8f0] pt-4">
-                  <h2 className="text-sm font-bold text-[#0f172a] uppercase tracking-wider">3. 选定标准模板</h2>
+                  <h2 className="text-sm font-bold text-[#0f172a] uppercase tracking-wider">2. 选定标准模板</h2>
                   
                   {isLoadingTemplates ? (
                     <div className="flex-1 flex flex-col items-center justify-center text-sm text-[#64748b] gap-2">

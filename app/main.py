@@ -557,7 +557,6 @@ async def audit_contract_stream(
     main_contract: Optional[UploadFile] = File(None),
     template_path: Optional[str] = Form(None),
     contract_category: Optional[str] = Form(None),
-    standpoint: Optional[str] = Form("liandong")
 ):
     """
     流式审核接口 - 返回JSON���式的进度更新
@@ -568,13 +567,10 @@ async def audit_contract_stream(
     - template_path: 模板路径（可选，用于模板校验和推断规则分类）
     - contract_category: 合同分类（可选，直接指定规则分类，如"厂房定制类"、"物业类"、"保安类"）
                        当指定此项时，可独立于模板使用规则审核
-    - standpoint: 审查立场（默认"liandong"），可选值："liandong"(联东方)、"counterparty"(相对方)、"neutral"(中立)
     """
-    print(f"\n[API] 收到���式审核请求：{file.filename}, 主合同: {main_contract.filename if main_contract else '无'}, 模板: {template_path}, 分类: {contract_category}, 立场: {standpoint}")
-    # 解析 standpoint 参数，格式为 "liandong" 或 "liandong!confirmed"
-    raw_standpoint = standpoint or "liandong"
-    standpoint_confirmed_bool = raw_standpoint.endswith("!confirmed")
-    selected_standpoint = raw_standpoint.replace("!confirmed", "")
+    # 默认使用联东方立场
+    selected_standpoint = "liandong"
+    print(f"\n[API] 收到���式审核请求：{file.filename}, 主合同: {main_contract.filename if main_contract else '无'}, 模板: {template_path}, 分类: {contract_category}, 立场: {selected_standpoint}")
 
     import json
     from app.parsers.document_parser import extract_contract_text
@@ -673,14 +669,7 @@ async def audit_contract_stream(
             yield f"data: {json.dumps({'type': 'extract_text_complete', 'message': f'文本提取完成，共 {len(contract_text)} 字符', 'progress': 40})}\n\n"
             await asyncio.sleep(0.1)
 
-            # 4. 审查立场检测
-            from app.core.audit_engine import resolve_standpoint
-            resolved_standpoint, requires_standpoint_confirmation = resolve_standpoint(contract_text, selected_standpoint)
-            if requires_standpoint_confirmation and not standpoint_confirmed_bool:
-                yield f"data: {json.dumps({'type': 'standpoint_required', 'message': '未在合同中识别到联东相关主体。为避免审查方向偏差，请选择本次代表哪一方审查。', 'standpoint': selected_standpoint, 'options': ['liandong', 'counterparty', 'neutral']}, ensure_ascii=False)}\n\n"
-                return
-
-            # 4.5. 抬头对比（如果有上传主合同）
+            # 4. 抬头对比（如果有上传主合同）
             if main_contract_content:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'header_comparison', 'message': '正在对比抬头信息...', 'progress': 45})}\n\n"
                 await asyncio.sleep(0.1)
@@ -835,8 +824,8 @@ async def audit_contract_stream(
                 chunk_content = chunk["content"] if isinstance(chunk, dict) else chunk
                 print(f"[并发审核] 片段 {index+1} 开始 - 线程: {threading.current_thread().name}")
                 chunk_start = time.time()
-                prompt = build_audit_prompt(chunk_content, resolved_standpoint)
-                result = call_deepseek_api(prompt, resolved_standpoint)
+                prompt = build_audit_prompt(chunk_content, selected_standpoint)
+                result = call_deepseek_api(prompt, selected_standpoint)
                 chunk_elapsed = time.time() - chunk_start
                 print(f"[并发审核] 片段 {index+1} 完成 - 耗时: {chunk_elapsed:.2f}秒")
                 return index, result, chunk_title
@@ -877,11 +866,11 @@ async def audit_contract_stream(
             if total_chunks > 1:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'summary', 'message': '正在生成汇总报告...', 'progress': 95})}\n\n"
                 from app.core.audit_engine import build_summary_prompt, call_deepseek_api_stream
-                summary_prompt = build_summary_prompt(chunk_results, resolved_standpoint)
+                summary_prompt = build_summary_prompt(chunk_results, selected_standpoint)
 
                 # 流式输出汇总
                 summary_text = ""
-                for chunk in call_deepseek_api_stream(summary_prompt, resolved_standpoint):
+                for chunk in call_deepseek_api_stream(summary_prompt, selected_standpoint):
                     summary_text += chunk
                     # 可以选择性地发送中间更新
                 audit_result = summary_text
