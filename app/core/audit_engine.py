@@ -401,6 +401,133 @@ def build_summary_prompt(chunk_results: list, standpoint: str = "liandong") -> s
     print(f"[汇总提示词] 构建完成，总长度：{len(prompt)} 字符")
     return prompt
 
+
+def build_template_based_audit_prompt(differences: dict, standpoint: str = "liandong") -> str:
+    """
+    构建基于模板的审核提示词（只审核填写项）
+
+    Args:
+        differences: TemplateDiffer.compare_and_extract_differences() 的返回值
+        standpoint: 审查立场
+
+    Returns:
+        审核提示词
+    """
+    standpoint_instruction = _get_standpoint_instruction(standpoint)
+
+    # 构��填写项审核内容
+    audit_content_parts = []
+
+    # 1. 段落差异
+    paragraph_diffs = differences.get("paragraph_diffs", [])
+    for diff in paragraph_diffs:
+        context = diff.get("context", {})
+        before = " ".join(context.get("before", []))
+        after = " ".join(context.get("after", []))
+
+        # 组合上下文 + 填写内容
+        full_context_parts = []
+        if before:
+            full_context_parts.append(before)
+        full_context_parts.append(diff.get('uploaded_text', ''))
+        if after:
+            full_context_parts.append(after)
+        full_context = "\n".join(full_context_parts).strip()
+
+        field_name = diff.get("field_name", "未命名字段")
+        position_desc = f"第{diff.get('index', 0) + 1}段"
+
+        audit_content_parts.append(f"""
+【填写项】{field_name} （位置：{position_desc}）
+【模板内容】{diff.get('template_text', '')}
+【填写内容】{diff.get('uploaded_text', '')}
+【完整上下文】
+{full_context}
+""")
+
+    # 2. 表格差异
+    table_diffs = differences.get("table_diffs", [])
+    for diff in table_diffs:
+        table_idx = diff.get("table_index", 0)
+        row = diff.get("row", 0)
+        col = diff.get("col", 0)
+        position_desc = f"表格{table_idx + 1} 第{row + 1}行第{col + 1}列"
+
+        field_name = diff.get("field_name", "未命名字段")
+
+        audit_content_parts.append(f"""
+【表格填写】{field_name} （位置：{position_desc}）
+【模板值】{diff.get('template_value', '')}
+【填写值】{diff.get('uploaded_value', '')}
+""")
+
+    # 如果没有填写项
+    if not audit_content_parts:
+        return """
+你是一位资深的合同审核专家。
+
+【审核结果】
+未检测到填写内容与模板的差异。请确认：
+1. 合同是否已完整填写
+2. 是否使用了正确的模板
+
+【建议】
+请检查合同内容，确保所有必填项已填写完整。
+"""
+
+    prompt = f"""
+你是一位资深的合同审核专家，精通中国《民法典》、《公司法》等法律法规及商业惯例。
+
+{standpoint_instruction}
+
+【特殊审核模式：模板填写项审核】
+本次审核基于已批准的合同模板。模板的固定条款已认可，你只需��审核**用户填写的内容**是否存在法律风险。
+
+【审核任务】
+请检查以下填写项的内容：
+1. 填写值是否合法合规（如金额是否合理、日期是否有效、公司名称是否准确）
+2. 填写值与其他条款是否存在冲突
+3. 结合上下文，填写后的完整条款是否存在风险
+
+【填写项列表】
+{chr(10).join(audit_content_parts)}
+
+【输出格式要求】
+请严格按照以下格式输出：
+
+# 填写项风险审核
+
+1. **填写项**: [字段名称]
+   **位置**: [段落/表格位置]
+   **填写内容**: `填写值`
+   **风险等级**: 【高/中/低】
+   **法律依据**: 《民法典》第XX条 / 商业惯例
+   **风险描述**: 具体风险内容
+   **修改建议**: 建议修改方案
+
+2. **填写项**: [字段名称]
+   **位置**: [段落/表格位置]
+   **填写内容**: `填写值`
+   **风险等级**: 【高/中/低】
+   **法律依据**: 《民法典》第XX条 / 商业惯例
+   **风险描述**: 具体风险内容
+   **修改建议**: 建议修改方案
+
+# 总体审核意见
+
+（综合评价和建议，是否建议签署，必须修改的关键点）
+
+注意：
+- 只关注填写内容的风险，不需要审核模板固定内容
+- 每条风险必须包含：填写项、位置、填写内容、风险等级、法律依据、风险描述、修改建议
+- 法律依据必须具体到条文号（如《民法典》第577条）
+- 如果填写内容没有明显风险，可以说明"未发现明显风险"
+"""
+
+    print(f"[模板差异提示词] 构建完成，填写项：{len(paragraph_diffs)} + {len(table_diffs)}，总长度：{len(prompt)} 字符")
+    return prompt
+
+
 # ==================== 智能拆分核心函数 ====================
 
 def detect_top_level_section(title: str) -> tuple:

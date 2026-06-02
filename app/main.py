@@ -630,6 +630,7 @@ async def audit_contract_stream(
             await asyncio.sleep(0.1)
 
             # 1. 模板校验
+            template_content = None  # 存储模板内容供后续使用
             if template_path and can_edit:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'template_validation', 'message': '正在校验模板匹配度...', 'progress': 10})}\n\n"
                 await asyncio.sleep(0.1)
@@ -653,6 +654,44 @@ async def audit_contract_stream(
                 # 没有选择模板或无法编辑，跳过模板校验
                 yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'skipped': True, 'progress': 15, 'message': '未选择模板，跳过校验'})}\n\n"
                 await asyncio.sleep(0.1)
+
+            # 1.5 模板差异审核（如果选择了模板且校验通过）
+            use_template_audit = template_content and can_edit and template_path
+            diff_result = None  # 存储差异结果供后续使用
+            if use_template_audit:
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'template_diff', 'message': '正在对比模板与填写内容...', 'progress': 25})}\n\n"
+                await asyncio.sleep(0.1)
+                try:
+                    from app.parsers.template_differ import TemplateDiffer
+
+                    differ = TemplateDiffer(template_content)
+                    diff_result = differ.compare_and_extract_differences(content, filename)
+
+                    # 检查是否有错误
+                    if "error" in diff_result:
+                        yield f"data: {json.dumps({'type': 'error', 'message': diff_result['error']})}\n\n"
+                        return
+
+                    paragraph_diffs = diff_result.get("paragraph_diffs", [])
+                    table_diffs = diff_result.get("table_diffs", [])
+                    summary = diff_result.get("summary", {})
+
+                    total_diffs = len(paragraph_diffs) + len(table_diffs)
+
+                    # 检查是否有警告
+                    if "warning" in summary:
+                        yield f"data: {json.dumps({'type': 'warning', 'message': summary['warning']})}\n\n"
+
+                    yield f"data: {json.dumps({'type': 'template_diff', 'progress': 30, 'diff_count': total_diffs, 'differences': diff_result, 'summary': summary})}\n\n"
+                    await asyncio.sleep(0.1)
+
+                except Exception as e:
+                    # 对比失败 - 按用户要求报错终止
+                    print(f"[API] 模板对比失败: {e}")
+                    import traceback
+                    traceback.print_exc()
+                    yield f"data: {json.dumps({'type': 'error', 'message': f'模板对比失败: {str(e)}，请确认使用了正确的模板'})}\n\n"
+                    return
 
             # 2. 空白检测（已移除 - 现在由 audit_contract_chunked_stream 中的AI判空处理）
             # 注：旧的空白检测使用正则表达式，新的AI判空更准确且已集成到分拆审核中
@@ -776,6 +815,42 @@ async def audit_contract_stream(
                 skip_reason = "配置已禁用" if not ENABLE_COMPANY_VALIDATION else "文件格式不支持"
                 yield f"data: {json.dumps({'type': 'company_validation', 'skipped': True, 'progress': 70, 'message': f'跳过公司验证: {skip_reason}'})}\n\n"
                 await asyncio.sleep(0.1)
+
+            # 5.5. 模板差异审核（如果有模板且差异已提取）
+            if use_template_audit and diff_result:
+                yield f"data: {json.dumps({'type': 'progress', 'step': 'template_audit', 'message': '正在审核填写项...', 'progress': 75})}\n\n"
+                await asyncio.sleep(0.1)
+
+                try:
+                    from app.core.audit_engine import build_template_based_audit_prompt, call_deepseek_api
+
+                    # 构建模板差异审核提示词
+                    prompt = build_template_based_audit_prompt(diff_result, selected_standpoint)
+
+                    # 调用AI审核
+                    audit_result = call_deepseek_api(prompt, selected_standpoint)
+
+                    print(f"[模板差异审核] 审核完成，结果长度：{len(audit_result)} 字符")
+
+                    # 解析风险
+                    ai_risks = parse_ai_risks(audit_result)
+                    for risk in ai_risks:
+                        attach_docx_location(risk, content, filename, "clause", "description")
+
+                    # 保存session
+                    session_id = str(uuid.uuid4())
+                    document_editor.save_temp_file(content, session_id, filename)
+
+                    # 发送最终结果
+                    yield sse_event({'type': 'complete', 'session_id': session_id, 'can_edit': can_edit, 'audit_result': audit_result, 'ai_risks': ai_risks, 'progress': 100, 'template_mode': True})
+                    return
+
+                except Exception as e:
+                    print(f"[API] 模板差异审核失败: {e}")
+                    import traceback
+                    traceback.print_exc()
+                    yield f"data: {json.dumps({'type': 'error', 'message': f'模板差异审核失败: {str(e)}'})}\n\n"
+                    return
 
             # 5. 智能切分和空白项检测（规则 + AI）
             yield f"data: {json.dumps({'type': 'progress', 'step': 'split_and_detect', 'message': '正在检测空白项...', 'progress': 72})}\n\n"
