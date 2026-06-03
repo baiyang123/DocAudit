@@ -17,7 +17,7 @@ class TemplateValidator:
         r'^\d+\.\d+\s*(.+)$',  # 1.1 xxx
     ]
 
-    def __init__(self, similarity_threshold: float = 0.7):
+    def __init__(self, similarity_threshold: float = 0.8):
         self.similarity_threshold = similarity_threshold
 
     def extract_titles(self, doc: Document) -> List[Dict[str, Any]]:

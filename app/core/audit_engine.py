@@ -2025,3 +2025,133 @@ def detect_blanks_for_chunks_two_layer(chunks: list, contract_text: str, contrac
     print(f"[两层判空] 完成，最终确认 {result['total']} 个空白项\n")
     return result
 
+
+# ==================== AI 二次确认模板差异 ====================
+
+def ai_confirm_template_consistency(template_titles: list, uploaded_titles: list, similarity: float) -> dict:
+    """
+    使用 AI 判断模板标题差异是否属于"使用了正确的模板，只是表述不同"
+
+    Args:
+        template_titles: 模板的标题列表
+        uploaded_titles: 上传文档的标题列表
+        similarity: Jaccard 相似度
+
+    Returns:
+        {
+            "consistent": bool,  # True 表示一致，False 表示不一致
+            "reason": str,      # AI 的判断理由
+            "confidence": str    # 置信度：高/中/低
+        }
+    """
+    template_set = set(template_titles)
+    uploaded_set = set(uploaded_titles)
+
+    # ��出差异部分
+    missing_in_uploaded = template_set - uploaded_set  # 模板有但上传没有
+    extra_in_uploaded = uploaded_set - template_set    # 上传有但模板没有
+
+    # 如果没有差异，直接返回一致
+    if not missing_in_uploaded and not extra_in_uploaded:
+        return {
+            "consistent": True,
+            "reason": "标题结构完全一致",
+            "confidence": "高"
+        }
+
+    # 构建提示词
+    prompt = f"""你是一位资深的合同审核专家，擅长判断合同结构是否一致。
+
+【任务】
+请判断以下两个合同的标题结构是否属于"使用了正确的模板，只是表述不同"。
+
+【模板标题】
+{chr(10).join(f"- {t}" for t in template_titles)}
+
+【上传文档标题】
+{chr(10).join(f"- {t}" for t in uploaded_titles)}
+
+【标题相似度】
+{similarity:.1%}
+
+【差异分析】
+模板中有但上传文档中没有的标题：
+{chr(10).join(f"- {t}" for t in missing_in_uploaded) if missing_in_uploaded else "（无）"}
+
+上传文档中有但模板中没有的标题：
+{chr(10).join(f"- {t}" for t in extra_in_uploaded) if extra_in_uploaded else "（无）"}
+
+【判断标准】
+1. 标题含义是否相同（如"冲突处理"和"争议解决"、"司法管辖"和"法律适用"可能指同一件事）
+2. 是否存在模板的核心条款缺失（如签约主体、修改条款等）
+3. 是否存在上传合同独有的异常条款（可能使用了错误的模板）
+
+【输出要求】
+请严格按照以下 JSON 格式输出（不要输出其他内容）：
+
+{{
+    "consistent": true/false,
+    "reason": "判断理由（2-3句话解释）",
+    "confidence": "高/中/低"
+}}
+
+请基于上述分析给出判断："""
+
+    print(f"[AI二次确认] 开始判断标题差异，相似度: {similarity:.1%}")
+
+    if USE_MOCK:
+        # 测试模式
+        if similarity >= 0.7:
+            mock_response = {
+                "consistent": True,
+                "reason": "虽然表述不同，但核心条款基本一致，属于正常表述差异",
+                "confidence": "高"
+            }
+        else:
+            mock_response = {
+                "consistent": False,
+                "reason": "标题结构差异较大，存在多个核心条款缺失或异常新增条款",
+                "confidence": "高"
+            }
+        print(f"[AI二次确认] Mock 模式返回: {mock_response}")
+        return mock_response
+
+    # 调用 DeepSeek API
+    try:
+        headers = {
+            "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+            "Content-Type": "application/json"
+        }
+
+        payload = {
+            "model": "deepseek-chat",
+            "messages": [
+                {"role": "system", "content": "你是一位资深的合同审核专家。请严格按照 JSON 格式输出判断结果。"},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"}
+        }
+
+        response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=30)
+        response.raise_for_status()
+
+        result = response.json()
+        content = result["choices"][0]["message"]["content"]
+
+        # 解析 JSON
+        import json
+        ai_result = json.loads(content)
+
+        print(f"[AI二次确认] 判断完成: 一致={ai_result.get('consistent')}, 理由={ai_result.get('reason')}")
+        return ai_result
+
+    except Exception as e:
+        print(f"[AI二次确认] API 调用失败: {e}")
+        # 失败时返回保守结果
+        return {
+            "consistent": False,
+            "reason": f"AI 判断失败: {str(e)}",
+            "confidence": "低"
+        }
+

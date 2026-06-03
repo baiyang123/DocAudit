@@ -641,13 +641,39 @@ async def audit_contract_stream(
 
                     validator = TemplateValidator()
                     validation = validator.validate(template_content, content, filename)
+                    similarity = validation.get('similarity', 0)
 
-                    if validation.get("valid"):
-                        yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'skipped': False, 'progress': 15, 'message': validation.get('message', '模板校验通过'), 'similarity': validation.get('similarity', 0)})}\n\n"
-                    else:
+                    # 三级判断
+                    if similarity >= 0.8:
+                        # 相似度 >= 80%，直接通过
+                        yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'skipped': False, 'progress': 15, 'message': validation.get('message', '模板校验通过'), 'similarity': similarity})}\n\n"
+                    elif similarity < 0.6:
+                        # 相似度 < 60%，直接拒绝
                         yield f"data: {json.dumps({'type': 'template_validation', 'valid': False, 'message': validation.get('message', '模板不匹配')})}\n\n"
-                        yield f"data: {json.dumps({'type': 'error', 'message': '模板校验失败，请使用正确的模板'})}\n\n"
+                        yield f"data: {json.dumps({'type': 'error', 'message': '模板校验失败，相似度过低，请确认使用了正确的模板'})}\n\n"
                         return
+                    else:
+                        # 相似度 60%-79%，AI 二次确认
+                        yield f"data: {json.dumps({'type': 'progress', 'step': 'template_ai_confirm', 'message': f'相似度为 {similarity:.1%}，正在使用 AI 二次确认...', 'progress': 12})}\n\n"
+                        await asyncio.sleep(0.1)
+
+                        from app.core.audit_engine import ai_confirm_template_consistency
+                        ai_result = ai_confirm_template_consistency(
+                            validation.get('template_titles', []),
+                            validation.get('uploaded_titles', []),
+                            similarity
+                        )
+
+                        if ai_result.get('consistent'):
+                            # AI 认为一致，放行
+                            msg = f'AI 二次确认通过：{ai_result.get("reason", "")}'
+                            yield f"data: {json.dumps({'type': 'template_validation', 'valid': True, 'skipped': False, 'progress': 15, 'message': msg, 'similarity': similarity, 'ai_confirmed': True})}\n\n"
+                        else:
+                            # AI 认为不一致，拒绝
+                            msg = f'AI 二次确认不通过：{ai_result.get("reason", "模板结构不一致")}'
+                            yield f"data: {json.dumps({'type': 'template_validation', 'valid': False, 'message': msg})}\n\n"
+                            yield f"data: {json.dumps({'type': 'error', 'message': '模板校验失败，请使用正确的模板'})}\n\n"
+                            return
                 except Exception as e:
                     yield f"data: {json.dumps({'type': 'progress', 'step': 'template_validation', 'message': f'模板校验出错: {str(e)}'})}\n\n"
             else:
