@@ -430,9 +430,23 @@ export default function App() {
                     updateStep("blank_detection", "active", "检测未填空白字段...");
                     applyServerProgress(data.progress);
                   } else {
+                    // 模板校验失败，重置所有状态返回首页
                     updateStep("template_validation", "error", data.message);
-                    setTemplateMismatchError(data.message);
                     setIsAuditing(false);
+                    setUploadedFile(null);
+                    setMainContractFile(null);
+                    setSessionId(null);
+                    setBlanks([]);
+                    setRuleResults([]);
+                    setAiRisks([]);
+                    setCompanyValidation(null);
+                    setHeaderComparison(null);
+                    setAuditResultText("");
+                    setProgressStepsState([]);
+                    setAuditProgress(0);
+                    setModifications([]);
+                    setTemplateMismatchError(null);
+                    setPreviewHtml("");
                     toast.error(`合同与模板不符: ${data.message}`);
                     return;
                   }
@@ -539,7 +553,22 @@ export default function App() {
     } catch (error: any) {
       console.error(error);
       toast.error(error.message || "请求服务器时发生异常");
+      // 重置所有状态返回首页
       setIsAuditing(false);
+      setUploadedFile(null);
+      setMainContractFile(null);
+      setSessionId(null);
+      setBlanks([]);
+      setRuleResults([]);
+      setAiRisks([]);
+      setCompanyValidation(null);
+      setHeaderComparison(null);
+      setAuditResultText("");
+      setProgressStepsState([]);
+      setAuditProgress(0);
+      setModifications([]);
+      setTemplateMismatchError(null);
+      setPreviewHtml("");
     }
   };
 
@@ -1469,7 +1498,7 @@ export default function App() {
               </div>
 
               <div className="w-full border-t border-[#e2e8f0] pt-4.5 text-center">
-                <p className="text-xs text-[#64748b] font-medium tracking-wide">联东产业园专用合同智能审核系统底盘 · 由 Google DeepMind 支持</p>
+                <p className="text-xs text-[#64748b] font-medium tracking-wide">联东产业园专用合同智能审核系统底盘 · 由数智化大模型团队支持</p>
               </div>
             </div>
           )}
