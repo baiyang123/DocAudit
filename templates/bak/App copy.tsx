@@ -50,6 +50,7 @@ import {
 export type AuditMode = "template" | "rule" | "generate";
 export type RuleCategory = "factory" | "property" | "security" | null;
 export type AuditStandpoint = "liandong" | "counterparty" | "neutral";
+type GenerationStage = "idle" | "generating" | "generated" | "auditing" | "complete";
 
 interface Template {
   id: string;
@@ -113,6 +114,8 @@ export default function App() {
   const [generationDraftFile, setGenerationDraftFile] = useState<File | null>(null);
   const [generationMissingFields, setGenerationMissingFields] = useState<string[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generationStage, setGenerationStage] = useState<GenerationStage>("idle");
+  const [generatedSupplementFileName, setGeneratedSupplementFileName] = useState("");
 
   // 审计结果指标
   const [blanks, setBlanks] = useState<BlankItem[]>([]);
@@ -534,6 +537,7 @@ export default function App() {
                   setCanEdit(data.can_edit);
                   setAuditResultText(data.audit_result);
                   setAiRisks(data.ai_risks || []);
+                  setGenerationStage((stage) => stage === "auditing" ? "complete" : stage);
                   applyServerProgress(data.progress);
 
                   if (data.can_edit) {
@@ -699,7 +703,14 @@ export default function App() {
     }
 
     setIsGenerating(true);
+    setGenerationStage("generating");
     setGenerationMissingFields([]);
+    setGeneratedSupplementFileName("");
+    setAuditProgress(8);
+    setProgressStepsState([
+      { id: "generate", title: "生成补充协议", icon: "✨", status: "active", detail: "正在根据模板和输入材料生成文档..." },
+      { id: "audit_generated", title: "审核生成文档", icon: "📄", status: "pending", detail: "等待生成完成后启动审核..." }
+    ]);
     setUploadedFile(null);
     setSessionId(null);
     setPreviewHtml("");
@@ -732,10 +743,18 @@ export default function App() {
         data.filename || "补充协议-生成.docx",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
       );
+      setGenerationStage("generated");
+      setGeneratedSupplementFileName(generatedFile.name);
+      setAuditProgress(25);
+      setProgressStepsState([
+        { id: "generate", title: "生成补充协议", icon: "✨", status: "completed", detail: `已生成：${generatedFile.name}` },
+        { id: "audit_generated", title: "审核生成文档", icon: "📄", status: "active", detail: "正在启动补充协议审核..." }
+      ]);
       setUploadedFile(generatedFile);
       setAuditMode("rule");
       setSelectedRuleCategory((current) => current || "factory");
       setGenerationMissingFields(data.missing_fields || []);
+      setGenerationStage("auditing");
       toast.success("补充协议已生成，开始自动审核");
       await handleStartAudit(generatedFile, true, { mode: "rule", ruleCategory: selectedRuleCategory || "factory" });
     } catch (error: any) {
@@ -789,6 +808,10 @@ export default function App() {
     setModifications([]);
     setTemplateMismatchError(null);
     setPreviewHtml("");
+    setIsGenerating(false);
+    setGenerationStage("idle");
+    setGeneratedSupplementFileName("");
+    setGenerationMissingFields([]);
   };
 
   // 辅助统计计算
@@ -878,9 +901,10 @@ export default function App() {
   };
 
   // ================= 视图状态判断 =================
-  const isIdle = !uploadedFile && !isAuditing && !sessionId;
-  const isRunning = isAuditing;
+  const isIdle = !uploadedFile && !isAuditing && !isGenerating && !sessionId;
+  const isRunning = isAuditing || isGenerating;
   const isFinished = !isAuditing && sessionId;
+  const isGenerationFlowActive = generationStage !== "idle" && generationStage !== "complete";
 
   return (
     <div className="h-screen bg-[#f8fafc] text-[#334155] font-sans flex flex-col antialiased overflow-hidden">
@@ -1357,6 +1381,16 @@ export default function App() {
                 <h2 className="text-[#0f172a] font-bold text-lg leading-snug">AI 正在根据规范实时审计</h2>
                 <p className="text-base text-[#64748b]">系统正在执行文本切分，并将并发调用大模型和规则库核对条款。</p>
               </div>
+
+              {isGenerationFlowActive && (
+                <div className="rounded-xl border border-[#dbeafe] bg-[#eff6ff]/60 p-3.5 text-sm text-[#1e3a8a] leading-relaxed">
+                  {generationStage === "generating"
+                    ? "正在生成补充协议，审核尚未开始。"
+                    : generatedSupplementFileName
+                    ? `补充协议已生成：${generatedSupplementFileName}，正在审核这份生成文档。`
+                    : "补充协议已生成，正在进入审核流程。"}
+                </div>
+              )}
 
               <div>
                 <div className="mb-2 flex items-center justify-between text-sm font-bold">
