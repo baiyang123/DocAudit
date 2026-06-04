@@ -47,7 +47,7 @@ import {
 } from "lucide-react";
 
 // ================= 类型定义 =================
-export type AuditMode = "template" | "rule";
+export type AuditMode = "template" | "rule" | "generate";
 export type RuleCategory = "factory" | "property" | "security" | null;
 export type AuditStandpoint = "liandong" | "counterparty" | "neutral";
 
@@ -109,6 +109,10 @@ export default function App() {
   const [auditProgress, setAuditProgress] = useState(0);
   const [progressStepsState, setProgressStepsState] = useState<ProgressStep[]>([]);
   const [templateMismatchError, setTemplateMismatchError] = useState<string | null>(null);
+  const [generationRequirement, setGenerationRequirement] = useState("");
+  const [generationDraftFile, setGenerationDraftFile] = useState<File | null>(null);
+  const [generationMissingFields, setGenerationMissingFields] = useState<string[]>([]);
+  const [isGenerating, setIsGenerating] = useState(false);
 
   // 审计结果指标
   const [blanks, setBlanks] = useState<BlankItem[]>([]);
@@ -130,6 +134,7 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mainContractInputRef = useRef<HTMLInputElement>(null);
+  const generationDraftInputRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
 
   // 初始化拉取合同模板
@@ -321,7 +326,11 @@ export default function App() {
   };
 
   // 上传与流式审核控制逻辑
-  const handleStartAudit = async (fileToUpload?: File, skipPartyCheck?: boolean) => {
+  const handleStartAudit = async (
+    fileToUpload?: File,
+    skipPartyCheck?: boolean,
+    auditOptions?: { mode?: AuditMode; ruleCategory?: RuleCategory }
+  ) => {
     const targetFile = fileToUpload || uploadedFile;
     if (!targetFile) {
       toast.error("请先选择或拖拽合同文件！");
@@ -358,15 +367,18 @@ export default function App() {
       formData.append("skip_party_check", "true");
     }
 
-    if (auditMode === "template" && selectedTemplate) {
+    const effectiveMode = auditOptions?.mode || auditMode;
+    const effectiveRuleCategory = auditOptions?.ruleCategory || selectedRuleCategory;
+
+    if (effectiveMode === "template" && selectedTemplate) {
       formData.append("template_path", selectedTemplate.id);
-    } else if (auditMode === "rule" && selectedRuleCategory) {
+    } else if (effectiveMode === "rule" && effectiveRuleCategory) {
       const categoryMap: Record<string, string> = {
         factory: "厂房定制类",
         property: "物业类",
         security: "保安类"
       };
-      formData.append("contract_category", categoryMap[selectedRuleCategory] || selectedRuleCategory);
+      formData.append("contract_category", categoryMap[effectiveRuleCategory] || effectiveRuleCategory);
     }
 
     try {
@@ -623,6 +635,19 @@ export default function App() {
     validateAndSetFile(file, false);
   };
 
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>, isMainContract: boolean, isGenerationDraft = false) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+
+    if (isGenerationDraft) {
+      validateAndSetDraftFile(file);
+      return;
+    }
+
+    validateAndSetFile(file, isMainContract);
+  };
+
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -637,10 +662,94 @@ export default function App() {
     }
   };
 
+  const validateAndSetDraftFile = (file: File) => {
+    const fileName = file.name.toLowerCase();
+    if (!fileName.endsWith(".docx") && !fileName.endsWith(".pdf")) {
+      toast.error("草稿只支持 .docx 或 .pdf 格式");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("草稿文件大小不能超过 10MB");
+      return;
+    }
+    setGenerationDraftFile(file);
+    toast.success("草稿已关联");
+  };
+
+  const handleGenerationDraftSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      validateAndSetDraftFile(file);
+    }
+  };
+
+  const fileFromBase64 = (base64: string, filename: string, mimeType: string) => {
+    const binary = window.atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new File([bytes], filename, { type: mimeType });
+  };
+
+  const handleGenerateSupplement = async () => {
+    if (!generationRequirement.trim() && !generationDraftFile) {
+      toast.error("请先输入生成要求，或上传一份补充协议草稿");
+      return;
+    }
+
+    setIsGenerating(true);
+    setGenerationMissingFields([]);
+    setUploadedFile(null);
+    setSessionId(null);
+    setPreviewHtml("");
+    setTemplateMismatchError(null);
+
+    const formData = new FormData();
+    formData.append("requirement", generationRequirement);
+    if (mainContractFile) {
+      formData.append("main_contract", mainContractFile);
+    }
+    if (generationDraftFile) {
+      formData.append("draft", generationDraftFile);
+    }
+
+    try {
+      const response = await fetch("/api/generate/supplement", {
+        method: "POST",
+        body: formData
+      });
+      const data = await response.json();
+      if (!response.ok || data.success === false) {
+        throw new Error(data.detail || data.error || "补充协议生成失败");
+      }
+      if (!data.file_base64) {
+        throw new Error("生成接口未返回文件内容");
+      }
+
+      const generatedFile = fileFromBase64(
+        data.file_base64,
+        data.filename || "补充协议-生成.docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      );
+      setUploadedFile(generatedFile);
+      setAuditMode("rule");
+      setSelectedRuleCategory((current) => current || "factory");
+      setGenerationMissingFields(data.missing_fields || []);
+      toast.success("补充协议已生成，开始自动审核");
+      await handleStartAudit(generatedFile, true, { mode: "rule", ruleCategory: selectedRuleCategory || "factory" });
+    } catch (error: any) {
+      console.error(error);
+      toast.error(error.message || "生成补充协议时发生异常");
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
   const handleModeChange = (mode: AuditMode) => {
     setAuditMode(mode);
     setSelectedTemplate(null);
-    setSelectedRuleCategory(null);
+    setSelectedRuleCategory(mode === "generate" ? "factory" : null);
     setTemplateMismatchError(null);
   };
 
@@ -985,7 +1094,7 @@ export default function App() {
             <div className="flex-1 flex flex-col overflow-y-auto p-4 space-y-4">
               <div>
                 <h2 className="text-base font-semibold text-[#1e48aa] uppercase tracking-wider mb-3.5">1. 选择审查模式</h2>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-3 gap-2.5">
                   <button
                     onClick={() => handleModeChange("template")}
                     className={`flex flex-col gap-2 rounded-xl border p-4 text-left transition-all hover:bg-[#f8fafc] ${
@@ -1013,6 +1122,21 @@ export default function App() {
                     <div>
                       <span className="font-bold text-lg text-[#0f172a] block">补充协议审核</span>
                       <span className="text-base text-[#64748b] mt-1 block leading-normal">抬头及条款审核</span>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => handleModeChange("generate")}
+                    className={`flex flex-col gap-2 rounded-xl border p-4 text-left transition-all hover:bg-[#f8fafc] ${
+                      auditMode === "generate"
+                        ? "border-[#2563eb] bg-[#eff6ff]/30"
+                        : "border-[#e2e8f0] bg-white"
+                    }`}
+                  >
+                    <Sparkles className={`size-5 ${auditMode === "generate" ? "text-[#2563eb]" : "text-[#64748b]"}`} />
+                    <div>
+                      <span className="font-bold text-lg text-[#0f172a] block">补充协议生成</span>
+                      <span className="text-base text-[#64748b] mt-1 block leading-normal">生成并审核</span>
                     </div>
                   </button>
                 </div>
@@ -1133,6 +1257,93 @@ export default function App() {
                       <input ref={mainContractInputRef} type="file" className="hidden" accept=".docx,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf" onChange={handleMainContractSelect} />
                     </div>
                   </div>
+                </div>
+              )}
+
+              {auditMode === "generate" && (
+                <div className="space-y-3 flex-1 border-t border-[#e2e8f0] pt-4">
+                  <h2 className="text-base font-semibold text-[#1e48aa] uppercase tracking-wider mb-3">2. 输入生成材料</h2>
+
+                  <div className="space-y-2">
+                    <label className="text-sm font-bold text-[#0f172a] block">自然语言要求</label>
+                    <textarea
+                      value={generationRequirement}
+                      onChange={(e) => setGenerationRequirement(e.target.value)}
+                      placeholder="例如：将付款节点调整为签约后7日内支付30%，交付验收后支付60%，剩余10%作为质保金。"
+                      className="w-full min-h-[130px] resize-none rounded-xl border border-[#e2e8f0] bg-white p-3 text-sm leading-relaxed text-[#334155] outline-none transition-all focus:border-[#2563eb] focus:ring-2 focus:ring-[#eff6ff]"
+                    />
+                  </div>
+
+                  <div className="border-t border-[#e2e8f0] pt-4 mt-4">
+                    <h2 className="text-base font-semibold text-[#1e48aa] uppercase tracking-wider mb-3">3. 关联主合同 (可选)</h2>
+                    <div
+                      onDrop={(e) => handleDrop(e, true)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onClick={() => !mainContractFile && mainContractInputRef.current?.click()}
+                      className={`border border-dashed rounded-xl p-4 text-center cursor-pointer transition-all ${
+                        mainContractFile ? "border-[#2563eb] bg-[#eff6ff]/10" : "border-[#e2e8f0] bg-[#f8fafc]/30 hover:bg-white"
+                      }`}
+                    >
+                      {mainContractFile ? (
+                        <div className="flex items-center justify-between text-left text-sm">
+                          <span className="font-semibold text-[#0f172a] truncate max-w-[260px] text-sm">{mainContractFile.name}</span>
+                          <button onClick={(e) => { e.stopPropagation(); setMainContractFile(null); }} className="text-[#64748b] hover:text-[#e11d48] text-sm font-semibold">
+                            清除
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          <p className="text-sm text-[#334155] font-semibold">拖入主合同 Word/PDF，用于补齐抬头</p>
+                          <p className="text-sm text-[#64748b]">不上传则抬头保持空白</p>
+                        </div>
+                      )}
+                      <input ref={mainContractInputRef} type="file" className="hidden" accept=".docx,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf" onChange={handleMainContractSelect} />
+                    </div>
+                  </div>
+
+                  <div className="border-t border-[#e2e8f0] pt-4 mt-4">
+                    <h2 className="text-base font-semibold text-[#1e48aa] uppercase tracking-wider mb-3">4. 上传草稿 (可选)</h2>
+                    <div
+                      onDrop={(e) => handleDrop(e, false, true)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onClick={() => !generationDraftFile && generationDraftInputRef.current?.click()}
+                      className={`border border-dashed rounded-xl p-4 text-center cursor-pointer transition-all ${
+                        generationDraftFile ? "border-[#2563eb] bg-[#eff6ff]/10" : "border-[#e2e8f0] bg-[#f8fafc]/30 hover:bg-white"
+                      }`}
+                    >
+                      {generationDraftFile ? (
+                        <div className="flex items-center justify-between text-left text-sm">
+                          <span className="font-semibold text-[#0f172a] truncate max-w-[260px] text-sm">{generationDraftFile.name}</span>
+                          <button onClick={(e) => { e.stopPropagation(); setGenerationDraftFile(null); }} className="text-[#64748b] hover:text-[#e11d48] text-sm font-semibold">
+                            清除
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          <p className="text-sm text-[#334155] font-semibold">拖入已有草稿 Word/PDF</p>
+                          <p className="text-sm text-[#64748b]">可只传草稿，也可配合文字要求</p>
+                        </div>
+                      )}
+                      <input ref={generationDraftInputRef} type="file" className="hidden" accept=".docx,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf" onChange={handleGenerationDraftSelect} />
+                    </div>
+                  </div>
+
+                  {generationMissingFields.length > 0 && (
+                    <Alert className="border-[#fef3c7] bg-[#fffbeb] text-[#92400e]">
+                      <AlertDescription className="text-sm leading-relaxed">
+                        生成文档仍有待补字段：{generationMissingFields.join("、")}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+
+                  <Button
+                    onClick={handleGenerateSupplement}
+                    disabled={isGenerating || (!generationRequirement.trim() && !generationDraftFile)}
+                    className="w-full h-11 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-sm font-bold"
+                  >
+                    {isGenerating ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Sparkles className="mr-2 size-4" />}
+                    生成并审核
+                  </Button>
                 </div>
               )}
             </div>

@@ -5,6 +5,7 @@ import asyncio
 import uuid
 import concurrent.futures
 import threading
+import base64
 from fastapi import FastAPI, File, UploadFile, HTTPException, Form, BackgroundTasks
 from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +24,7 @@ from app.core.blank_detector_v2 import blank_detector_v2
 from app.services.document_service import DocxPreview
 from app.services.document_editor import document_editor
 from app.services.company_service import CompanyValidator
+from app.services.supplement_generator import supplement_generator
 from app.parsers.header_comparator import compare_headers
 from app.config.settings import TIANYANCHA_API_TOKEN, ENABLE_COMPANY_VALIDATION, SKIP_LIANDONG_VALIDATION
 from app.core.ai_risk_parser import parse_ai_risks
@@ -427,6 +429,74 @@ async def preview_document(file: UploadFile = File(...)):
     html = preview.to_html(content, file.filename)
 
     return {"html": html, "filename": file.filename}
+
+
+@app.post("/api/generate/supplement")
+async def generate_supplement(
+    requirement: str = Form(""),
+    main_contract: Optional[UploadFile] = File(None),
+    draft: Optional[UploadFile] = File(None),
+):
+    """根据自然语言、草稿和可选主合同生成补充协议。"""
+    requirement = requirement if isinstance(requirement, str) else ""
+    main_contract = main_contract if hasattr(main_contract, "read") else None
+    draft = draft if hasattr(draft, "read") else None
+
+    print(
+        "[API] 生成补充协议: "
+        f"需求长度={len(requirement or '')}, "
+        f"主合同={main_contract.filename if main_contract else '无'}, "
+        f"草稿={draft.filename if draft else '无'}"
+    )
+
+    if not (requirement or "").strip() and not draft:
+        raise HTTPException(status_code=400, detail="请填写生成诉求或上传补充协议草稿")
+
+    main_content = None
+    main_filename = ""
+    if main_contract:
+        main_content = await read_upload_file_limited(main_contract, MAX_MAIN_CONTRACT_SIZE, "主合同")
+        main_filename = main_contract.filename
+
+    draft_content = None
+    draft_filename = ""
+    if draft:
+        draft_content = await read_upload_file_limited(draft, MAX_AUDIT_FILE_SIZE, "补充协议草稿")
+        draft_filename = draft.filename
+
+    try:
+        result = supplement_generator.generate(
+            requirement_text=requirement or "",
+            main_contract_content=main_content,
+            main_contract_filename=main_filename,
+            draft_content=draft_content,
+            draft_filename=draft_filename,
+        )
+    except Exception as e:
+        print(f"[API] 生成补充协议失败: {e}")
+        raise HTTPException(status_code=500, detail=f"生成补充协议失败: {str(e)}")
+
+    session_id = str(uuid.uuid4())
+    filename = result["filename"]
+    content = result["content"]
+    document_editor.save_temp_file(content, session_id, filename)
+
+    preview = DocxPreview()
+    html = preview.to_html(content, filename)
+
+    return {
+        "success": True,
+        "session_id": session_id,
+        "filename": filename,
+        "html": html,
+        "download_url": f"/api/document/download?session_id={session_id}",
+        "file_base64": base64.b64encode(content).decode("ascii"),
+        "filled_fields": result.get("filled_fields", []),
+        "missing_fields": result.get("missing_fields", []),
+        "generated_clauses": result.get("generated_clauses", []),
+        "source_summary": result.get("source_summary", {}),
+        "can_audit": True,
+    }
 
 
 @app.post("/api/document/modify")
