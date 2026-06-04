@@ -48,6 +48,39 @@ def sse_event(payload: dict) -> str:
     import json
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
+
+HEADER_DUPLICATE_RULE_IDS = {"F001", "F006"}
+HEADER_DUPLICATE_KEYWORDS = [
+    "签约主体", "原合同名称", "合同名称", "合同编号", "原合同编号", "主合同编号",
+    "厂房编号", "房产编号", "物业编号", "房屋编号", "房产位置", "厂房位置", "房屋位置",
+    "签约面积", "预测建筑面积", "房产面积", "房屋面积",
+]
+FIXED_CLAUSE_DUPLICATE_KEYWORDS = [
+    "固定条款", "原合同继续适用", "除本补充协议约定的事项外", "未约定的",
+    "按原合同执行", "按照原合同约定执行", "组成部分", "冲突适用补充协议",
+    "有冲突之处", "以本补充协议为准", "适用本补充协议", "签约生效",
+    "生效份数", "同等法律效力",
+]
+
+
+def _risk_text(item: dict) -> str:
+    return " ".join(
+        str(item.get(key) or "")
+        for key in ("id", "name", "title", "description", "suggestion", "advice", "reason", "clause", "matched_content", "excel_reference")
+    )
+
+
+def _is_header_or_fixed_clause_risk(item: dict) -> bool:
+    text = _risk_text(item)
+    if item.get("id") in HEADER_DUPLICATE_RULE_IDS:
+        return True
+    return any(keyword in text for keyword in HEADER_DUPLICATE_KEYWORDS + FIXED_CLAUSE_DUPLICATE_KEYWORDS)
+
+
+def filter_header_duplicate_risks(items: list) -> list:
+    """移除已由抬头对比覆盖的风险项，避免警告风险重复展示。"""
+    return [item for item in (items or []) if not _is_header_or_fixed_clause_risk(item)]
+
 # 允许跨域
 app.add_middleware(
     CORSMiddleware,
@@ -797,7 +830,9 @@ async def audit_contract_stream(
             yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': '正在执行规则审核...', 'progress': 60})}\n\n"
             await asyncio.sleep(0.1)
             try:
-                rule_results = run_rule_audit(contract_text, category=final_category, file_content=content, filename=filename)
+                rule_results = filter_header_duplicate_risks(
+                    run_rule_audit(contract_text, category=final_category, file_content=content, filename=filename)
+                )
                 yield f"data: {json.dumps({'type': 'rule_audit', 'progress': 65, 'results': rule_results, 'count': len(rule_results), 'category': final_category or '默认'})}\n\n"
                 await asyncio.sleep(0.1)
             except Exception as e:
@@ -859,7 +894,7 @@ async def audit_contract_stream(
                     print(f"[模板差异审核] 审核完成，结果长度：{len(audit_result)} 字符")
 
                     # 解析风险
-                    ai_risks = parse_ai_risks(audit_result)
+                    ai_risks = filter_header_duplicate_risks(parse_ai_risks(audit_result))
                     for risk in ai_risks:
                         attach_docx_location(risk, content, filename, "clause", "description")
 
@@ -1059,7 +1094,7 @@ async def audit_contract_stream(
                 audit_result = chunk_results[0] if chunk_results else ""
 
             # 8. 保存session
-            ai_risks = parse_ai_risks(audit_result)
+            ai_risks = filter_header_duplicate_risks(parse_ai_risks(audit_result))
             for risk in ai_risks:
                 attach_docx_location(risk, content, filename, "clause", "description")
 

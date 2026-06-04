@@ -78,7 +78,8 @@ def load_rules_from_file(file_path: str) -> List[Rule]:
 
 def get_rules_dir() -> str:
     """获取规则目录路径"""
-    return os.path.join(os.path.dirname(__file__), 'rules')
+    project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+    return os.path.join(project_root, 'rules')
 
 
 def load_rules_by_category(category: str = None) -> List[Rule]:

@@ -9,7 +9,7 @@ from ai_risk_parser import parse_ai_risks
 from audit_locations import attach_docx_location
 from company_validator import CompanyValidator
 from main import MAX_AUDIT_FILE_SIZE, read_upload_file_limited
-from rules import Rule, run_rule_audit
+from rules import Rule, load_rules_by_category, run_rule_audit
 
 
 def make_docx(paragraphs=None, tables=None):
@@ -70,6 +70,16 @@ def test_rule_audit_returns_precise_docx_location():
     assert results
     assert results[0]["location"]["type"] == "paragraph"
     assert results[0]["location"]["paragraph_index"] == 1
+
+
+def test_rule_audit_loads_project_rule_files_by_category():
+    rules = load_rules_by_category("厂房定制类")
+
+    assert any(rule.id == "F001" for rule in rules)
+
+    results = run_rule_audit("本补充协议载明签约主体、原合同名称、合同编号、厂房编号、面积。", category="厂房定制类")
+
+    assert any(result["id"] == "F001" for result in results)
 
 
 def test_ai_risk_parser_and_location_attachment():
