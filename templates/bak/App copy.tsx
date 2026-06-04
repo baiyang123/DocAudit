@@ -610,6 +610,11 @@ export default function App() {
   };
 
   const validateAndSetFile = (file: File, isMainContract: boolean) => {
+    if (!isMainContract && auditMode === "generate") {
+      toast.info("补充协议生成模式下无需从右侧上传审核合同，请使用左侧生成材料。");
+      return;
+    }
+
     const allowedExtensions = [".docx", ".pdf"];
     const fileName = file.name.toLowerCase();
     const hasValidExtension = allowedExtensions.some(ext => fileName.endsWith(ext));
@@ -905,6 +910,7 @@ export default function App() {
   const isRunning = isAuditing || isGenerating;
   const isFinished = !isAuditing && sessionId;
   const isGenerationFlowActive = generationStage !== "idle" && generationStage !== "complete";
+  const isReviewUploadDisabled = auditMode === "generate";
 
   return (
     <div className="h-screen bg-[#f8fafc] text-[#334155] font-sans flex flex-col antialiased overflow-hidden">
@@ -1731,15 +1737,39 @@ export default function App() {
 
               {/* 黄金拖拽落舱 */}
               <div 
-                onDrop={(e) => handleDrop(e, false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (!isReviewUploadDisabled) {
+                    handleDrop(e, false);
+                  }
+                }}
                 onDragOver={(e) => e.preventDefault()}
-                onClick={() => fileInputRef.current?.click()}
-                className="w-full flex-1 max-w-[680px] border-2 border-dashed border-[#e2e8f0] hover:border-[#2563eb] hover:bg-[#f8fafc]/50 transition-all rounded-lg flex flex-col items-center justify-center py-10 md:py-12 px-4 md:px-8 cursor-pointer mt-6 md:mt-8 mb-4 md:mb-6 group"
+                onClick={() => {
+                  if (!isReviewUploadDisabled) {
+                    fileInputRef.current?.click();
+                  }
+                }}
+                aria-disabled={isReviewUploadDisabled}
+                className={`w-full flex-1 max-w-[680px] border-2 border-dashed transition-all rounded-lg flex flex-col items-center justify-center py-10 md:py-12 px-4 md:px-8 mt-6 md:mt-8 mb-4 md:mb-6 group ${
+                  isReviewUploadDisabled
+                    ? "border-[#cbd5e1] bg-[#f1f5f9]/70 cursor-not-allowed"
+                    : "border-[#e2e8f0] hover:border-[#2563eb] hover:bg-[#f8fafc]/50 cursor-pointer"
+                }`}
               >
-                <Upload className="size-10 text-[#64748b]/40 group-hover:text-[#2563eb] group-hover:scale-105 transition-all mb-3.5" />
-                <p className="font-semibold text-lg text-[#1e48aa]">将文件拖入此区域，或点击浏览本地文件</p>
-                <p className="text-base text-[#64748b] mt-1.5 text-center leading-normal max-w-md">支持 Word (.docx)、PDF，大小限制 10MB 以内。上传后将全自动在后台运行扫描。</p>
-                <input ref={fileInputRef} type="file" className="hidden" accept=".docx,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf" onChange={handleFileSelect} />
+                <Upload className={`size-10 transition-all mb-3.5 ${
+                  isReviewUploadDisabled
+                    ? "text-[#94a3b8]"
+                    : "text-[#64748b]/40 group-hover:text-[#2563eb] group-hover:scale-105"
+                }`} />
+                <p className="font-semibold text-lg text-[#1e48aa]">
+                  {isReviewUploadDisabled ? "生成模式下无需上传审核合同" : "将文件拖入此区域，或点击浏览本地文件"}
+                </p>
+                <p className="text-base text-[#64748b] mt-1.5 text-center leading-normal max-w-md">
+                  {isReviewUploadDisabled
+                    ? "请在左侧填写生成要求，按需关联主合同或草稿；生成完成后系统会自动进入审核。"
+                    : "支持 Word (.docx)、PDF，大小限制 10MB 以内。上传后将全自动在后台运行扫描。"}
+                </p>
+                <input ref={fileInputRef} type="file" className="hidden" accept=".docx,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf" onChange={handleFileSelect} disabled={isReviewUploadDisabled} />
               </div>
 
               <div className="w-full border-t border-[#e2e8f0] pt-4.5 text-center">
