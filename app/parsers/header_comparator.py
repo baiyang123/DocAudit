@@ -1,324 +1,631 @@
 # header_comparator.py
 """
-抬头对比模块 - 用于对比补充协议与主合同的抬头字段
-对比字段：客户名称、购买房产编号、面积、价格、主合同编号等
+抬头对比模块 - 对比补充协议引用的主合同基础信息与上传主合同是否一致。
+
+规则范围：
+- 上传主合同时才执行；
+- 签约主体按标准角色（甲方/乙方）及别名映射比对；
+- 原合同签订日期、合同名称、合同编号为基础必检项；
+- 房产位置、面积仅在补充协议中出现对应引用时触发；
+- 固定条款按语义点检查补充协议自身。
 """
 import re
+import unicodedata
 from io import BytesIO
+from typing import Dict, List, Optional, Sequence
+
 from docx import Document
-from typing import Dict, List, Optional, Tuple
+
+try:
+    from PyPDF2 import PdfReader
+except Exception:  # pragma: no cover - optional runtime dependency
+    PdfReader = None
+
+try:
+    from PIL import Image
+    import pytesseract
+except Exception:  # pragma: no cover - optional OCR dependency
+    Image = None
+    pytesseract = None
+
+
+ROLE_ALIASES = {
+    "party_a": ["甲方", "出卖人", "卖方", "出售方", "转让方", "出租人", "委托方", "发包方", "服务提供方"],
+    "party_b": ["乙方", "买受人", "买方", "购买方", "受让方", "承租人", "租受人", "受托方", "承包方", "服务接受方"],
+}
+
+FIELD_NAMES = {
+    "party_a": "签约主体-甲方",
+    "party_b": "签约主体-乙方",
+    "sign_date": "原合同签订日期",
+    "contract_name": "原合同名称",
+    "contract_number": "合同编号",
+    "property_location": "房产位置",
+    "area": "签约面积",
+    "fixed_clauses": "补充协议固定条款",
+}
 
 
 class HeaderComparator:
-    """抬头对比器"""
+    """补充协议与主合同抬头/引用信息对比器。"""
 
-    # 字段提取的正则模式
-    PATTERNS = {
-        'customer_name': [
-            r'买方[：:]\s*([^\n]+)',
-            r'甲方[：:]\s*([^\n]+)',
-            r'客户名称[：:]\s*([^\n]+)',
-            r'购房人[：:]\s*([^\n]+)',
-            r'买受人[：:]\s*([^\n]+)',
-        ],
-        'property_number': [
-            r'房产编号[：:]\s*([^\n]+)',
-            r'物业编号[：:]\s*([^\n]+)',
-            r'房号[：:]\s*([^\n]+)',
-            r'房屋编号[：:]\s*([^\n]+)',
-            r'购买房产[：:]\s*([^\n]+)',
-            r'标的物[：:]\s*([^\n]+)',
-        ],
-        'area': [
-            r'面积[：:]\s*(\d+(?:\.\d+)?)\s*([平万]方米|m²)',
-            r'建筑面积[：:]\s*(\d+(?:\.\d+)?)\s*([平万]方米|m²)',
-            r'套内面积[：:]\s*(\d+(?:\.\d+)?)\s*([平万]方米|m²)',
-            r'房屋面积[：:]\s*(\d+(?:\.\d+)?)\s*([平万]方米|m²)',
-        ],
-        'price': [
-            r'总价[：:]\s*([¥￥]?\s*(?:\d+,)*\d+(?:\.\d+)?)\s*(?:元|万元)?',
-            r'合同价款[：:]\s*([¥￥]?\s*(?:\d+,)*\d+(?:\.\d+)?)\s*(?:元|万元)?',
-            r'购房款[：:]\s*([¥￥]?\s*(?:\d+,)*\d+(?:\.\d+)?)\s*(?:元|万元)?',
-            r'交易价格[：:]\s*([¥￥]?\s*(?:\d+,)*\d+(?:\.\d+)?)\s*(?:元|万元)?',
-        ],
-        'main_contract_number': [
-            r'主合同编号[：:]\s*([A-Za-z0-9\-]+)',
-            r'原合同编号[：:]\s*([A-Za-z0-9\-]+)',
-            r'原合同号[：:]\s*([A-Za-z0-9\-]+)',
-            r'合同编号[：:]\s*([A-Za-z0-9\-]+)',
-            r'合同号[：:]\s*([A-Za-z0-9\-]+)',
-        ]
-    }
-
-    # 字段显示名称
-    FIELD_NAMES = {
-        'customer_name': '客户名称',
-        'property_number': '房产编号',
-        'area': '面积',
-        'price': '价格',
-        'main_contract_number': '主合同编号'
-    }
-
-    def __init__(self):
-        """初始化对比器"""
-        pass
-
-    def extract_from_docx(self, file_content: bytes, filename: str) -> Dict[str, str]:
-        """
-        从 DOCX 文件中提取抬头字段
-
-        Args:
-            file_content: 文件内容（bytes）
-            filename: 文件名
-
-        Returns:
-            字段值字典，如 {'customer_name': 'xxx', 'property_number': 'xxx', ...}
-        """
+    def extract_from_docx(self, file_content: bytes, filename: str = "") -> str:
+        """从 DOCX 提取纯文本。"""
         try:
             doc = Document(BytesIO(file_content))
+            lines = [para.text for para in doc.paragraphs if para.text.strip()]
 
-            # 提取所有文本
-            all_text = "\n".join([para.text for para in doc.paragraphs])
-
-            # 提取表格中的文本
             for table in doc.tables:
                 for row in table.rows:
-                    for cell in row.cells:
-                        all_text += "\n" + cell.text
+                    cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                    if cells:
+                        lines.append(" | ".join(cells))
 
-            # 从文本中提取字段
-            return self._extract_fields_from_text(all_text)
-
+            return "\n".join(lines)
         except Exception as e:
-            print(f"[抬头对比] 解析DOCX失败: {e}")
-            return {}
-
-    def extract_from_text(self, text: str) -> Dict[str, str]:
-        """
-        从文本中提取抬头字段
-
-        Args:
-            text: 合同文本
-
-        Returns:
-            字段值字典
-        """
-        return self._extract_fields_from_text(text)
-
-    def _extract_fields_from_text(self, text: str) -> Dict[str, str]:
-        """从文本中提取字段值"""
-        result = {}
-
-        for field_key, patterns in self.PATTERNS.items():
-            value = None
-            for pattern in patterns:
-                match = re.search(pattern, text)
-                if match:
-                    value = match.group(1).strip()
-                    # 清理提取的值
-                    value = self._clean_value(value, field_key)
-                    if value:
-                        break
-
-            if value:
-                result[field_key] = value
-
-        return result
-
-    def _clean_value(self, value: str, field_key: str) -> str:
-        """清理字段值"""
-        if not value:
+            print(f"[抬头对比] 解析DOCX失败: {filename}: {e}")
             return ""
 
-        # 去除多余的空白
-        value = re.sub(r'\s+', ' ', value).strip()
+    def extract_from_pdf(self, file_content: bytes, filename: str = "") -> str:
+        """从 PDF 提取文本；文本层为空时尝试对嵌入图片 OCR。"""
+        if PdfReader is None:
+            print("[抬头对比] PyPDF2 不可用，跳过 PDF 文本提取")
+            return ""
 
-        # 针对不同字段的特殊处理
-        if field_key == 'customer_name':
-            # 去除常见的称呼前缀
-            value = re.sub(r'^(买方|甲方|客户|购房人|买受人)[：:]\s*', '', value)
-            # 限制长度
-            if len(value) > 50:
-                value = value[:50]
+        try:
+            reader = PdfReader(BytesIO(file_content))
+        except Exception as e:
+            print(f"[抬头对比] 解析PDF失败: {filename}: {e}")
+            return ""
 
-        elif field_key == 'property_number':
-            # 标准化房产编号格式
-            value = re.sub(r'[^\w\-#号栋层室]', '', value)
+        parts: List[str] = []
+        for page in reader.pages:
+            try:
+                text = page.extract_text() or ""
+                if text.strip():
+                    parts.append(text)
+            except Exception:
+                pass
 
-        elif field_key == 'area':
-            # 提取数字部分
-            match = re.search(r'(\d+(?:\.\d+)?)', value)
-            if match:
-                value = match.group(1) + '㎡'
+        # 扫描 PDF 通常没有文本层，若部署环境有 tesseract，则尝试 OCR 页面内大图。
+        if "".join(parts).strip() or Image is None or pytesseract is None:
+            return "\n".join(parts)
 
-        elif field_key == 'price':
-            # 标准化价格格式
-            value = re.sub(r'[,\s]', '', value)
-            # 如果是纯数字，添加单位
-            if re.match(r'^\d+(?:\.\d+)?$', value):
-                value = value + '元'
+        try:
+            for page in reader.pages[:5]:
+                for image_file in getattr(page, "images", []):
+                    if len(image_file.data) < 100_000:
+                        continue
+                    image = Image.open(BytesIO(image_file.data))
+                    text = pytesseract.image_to_string(image, lang="chi_sim+eng")
+                    if text.strip():
+                        parts.append(text)
+        except Exception as e:
+            print(f"[抬头对比] PDF OCR失败: {filename}: {e}")
 
-        elif field_key == 'main_contract_number':
-            # 标准化合同编号
-            value = re.sub(r'[\s\-]', '', value)
+        return "\n".join(parts)
 
-        return value
+    def extract_text(self, file_content: bytes, filename: str = "") -> str:
+        """按文件类型提取文本。"""
+        lower_name = (filename or "").lower()
+        if lower_name.endswith(".pdf") or file_content[:4] == b"%PDF":
+            return self.extract_from_pdf(file_content, filename)
+        return self.extract_from_docx(file_content, filename)
 
     def compare(self, supplement_content: bytes, supplement_filename: str,
                 main_content: Optional[bytes] = None, main_filename: Optional[str] = None) -> Dict:
-        """
-        对比补充协议与主合同的抬头字段
-
-        Args:
-            supplement_content: 补充协议内容
-            supplement_filename: 补充协议文件名
-            main_content: 主合同内容（可选）
-            main_filename: 主合同文件名（可选）
-
-        Returns:
-            对比结果字典
-        """
+        """对比补充协议与主合同的抬头/引用字段。"""
         print(f"[抬头对比] 开始对比: {supplement_filename}")
 
-        # 提取补充协议字段
-        supplement_fields = self.extract_from_docx(supplement_content, supplement_filename)
-        print(f"[抬头对比] 补充协议提取字段: {list(supplement_fields.keys())}")
-
-        # 如果没有主合同，返回跳过状态
         if not main_content:
             return {
-                'skipped': True,
-                'message': '未上传主合同',
-                'items': []
+                "skipped": True,
+                "message": "未上传主合同",
+                "items": [],
+                "summary": {"total": 0, "matched": 0, "mismatched": 0}
             }
 
-        # 提取主合同字段
-        main_fields = self.extract_from_docx(main_content, main_filename)
-        print(f"[抬头对比] 主合同提取字段: {list(main_fields.keys())}")
+        supplement_text = self.extract_text(supplement_content, supplement_filename)
+        main_text = self.extract_text(main_content, main_filename or "")
 
-        # 对比字段
-        comparison_items = []
+        supplement = self.extract_supplement_info(supplement_text)
+        main = self.extract_main_info(main_text)
 
-        for field_key in self.PATTERNS.keys():
-            field_name = self.FIELD_NAMES[field_key]
-            supplement_value = supplement_fields.get(field_key, '')
-            main_value = main_fields.get(field_key, '')
+        print(f"[抬头对比] 补充协议字段: {self._available_keys(supplement)}")
+        print(f"[抬头对比] 主合同字段: {self._available_keys(main)}")
 
-            # 判断是否匹配
-            matched = self._is_field_matched(field_key, supplement_value, main_value)
+        items: List[Dict] = []
+        items.extend(self._compare_parties(supplement, main))
+        items.append(self._compare_simple("sign_date", supplement.get("sign_date"), main.get("sign_date"), "日期不一致"))
+        items.append(self._compare_contract_name(supplement.get("contract_name"), main.get("contract_name")))
+        items.append(self._compare_contract_numbers(supplement.get("contract_numbers", []), main.get("contract_numbers", [])))
 
-            # 生成建议
-            suggestion = None
-            if not matched and main_value:
-                suggestion = f'主合同中该字段为"{main_value}"，请确认补充协议是否填写正确'
+        if supplement.get("references_property_location"):
+            items.append(self._compare_location(supplement.get("property_location"), main.get("property_location")))
 
-            comparison_items.append({
-                'field_key': field_key,
-                'field_name': field_name,
-                'supplement_value': supplement_value,
-                'main_value': main_value,
-                'matched': matched,
-                'suggestion': suggestion
-            })
+        if supplement.get("references_area"):
+            items.append(self._compare_area(supplement.get("area"), main.get("area")))
 
-        # 统计结果
-        matched_count = sum(1 for item in comparison_items if item['matched'])
-        total_count = len(comparison_items)
+        items.append(self._check_fixed_clauses(supplement_text))
+
+        matched_count = sum(1 for item in items if item["matched"])
+        total_count = len(items)
 
         result = {
-            'skipped': False,
-            'supplement_filename': supplement_filename,
-            'main_filename': main_filename or 'unknown',
-            'items': comparison_items,
-            'summary': {
-                'total': total_count,
-                'matched': matched_count,
-                'mismatched': total_count - matched_count
+            "skipped": False,
+            "supplement_filename": supplement_filename,
+            "main_filename": main_filename or "unknown",
+            "items": items,
+            "summary": {
+                "total": total_count,
+                "matched": matched_count,
+                "mismatched": total_count - matched_count
             }
         }
 
         print(f"[抬头对比] 完成: 匹配{matched_count}/{total_count}")
         return result
 
-    def _is_field_matched(self, field_key: str, supplement_value: str, main_value: str) -> bool:
-        """
-        判断字段是否匹配
+    def extract_supplement_info(self, text: str) -> Dict:
+        """抽取补充协议引用的原合同信息。"""
+        info = {
+            "parties": self._extract_parties(text),
+            "references_property_location": self._detect_location_reference(text),
+            "references_area": self._detect_area_reference(text),
+        }
 
-        Args:
-            field_key: 字段键
-            supplement_value: 补充协议值
-            main_value: 主合同值
+        reference = self._extract_original_contract_reference(text)
+        info.update(reference)
 
-        Returns:
-            是否匹配
-        """
-        # 如果任一值为空，认为不匹配
-        if not supplement_value or not main_value:
-            return False
+        if info["references_property_location"]:
+            info["property_location"] = self._extract_property_location(text)
+        if info["references_area"]:
+            info["area"] = self._extract_area(text)
 
-        # 针对不同字段的匹配逻辑
-        if field_key == 'customer_name':
-            # 客户名称：去除空格、标点后比较
-            s_clean = re.sub(r'[\s,。，、]', '', supplement_value)
-            m_clean = re.sub(r'[\s,。，、]', '', main_value)
-            return s_clean == m_clean or s_clean in m_clean or m_clean in s_clean
+        return info
 
-        elif field_key == 'property_number':
-            # 房产编号：标准化后比较
-            s_clean = re.sub(r'[^\w]', '', supplement_value)
-            m_clean = re.sub(r'[^\w]', '', main_value)
-            return s_clean == m_clean
+    def extract_main_info(self, text: str) -> Dict:
+        """抽取主合同基础信息。"""
+        return {
+            "parties": self._extract_parties(text),
+            "sign_date": self._extract_main_sign_date(text),
+            "contract_name": self._extract_main_contract_name(text),
+            "contract_numbers": self._extract_main_contract_numbers(text),
+            "property_location": self._extract_property_location(text),
+            "area": self._extract_area(text),
+        }
 
-        elif field_key == 'area':
-            # 面积：提取数字后比较（允许小误差）
-            s_match = re.search(r'(\d+(?:\.\d+)?)', supplement_value)
-            m_match = re.search(r'(\d+(?:\.\d+)?)', main_value)
-            if s_match and m_match:
-                s_area = float(s_match.group(1))
-                m_area = float(m_match.group(1))
-                # 允许1%的误差
-                return abs(s_area - m_area) / max(m_area, 1) < 0.01
-            return False
+    def _extract_original_contract_reference(self, text: str) -> Dict:
+        normalized = self._compact_lines(text)
+        result: Dict = {}
 
-        elif field_key == 'price':
-            # 价格：提取数字后比较
-            s_match = re.search(r'(\d+(?:\.\d+)?)', supplement_value)
-            m_match = re.search(r'(\d+(?:\.\d+)?)', main_value)
-            if s_match and m_match:
-                s_price = float(s_match.group(1))
-                m_price = float(m_match.group(1))
-                # 允许1%的误差
-                return abs(s_price - m_price) / max(m_price, 1) < 0.01
-            return False
+        patterns = [
+            # 于2026年02月28日签订了《xxx》（合同编号：yyy）
+            r"于\s*(?P<date>\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)\s*签[订定](?:了|的)?\s*《(?P<name>[^》]+)》\s*[（(]\s*合同编号\s*[：:]\s*(?P<number>.+?号)\s*[）)]",
+            # 于2026年5月25日签订的编号为yyy的xxx（以下简称“原合同”）
+            r"于\s*(?P<date>\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)\s*签[订定](?:了|的)?\s*编号为\s*(?P<number>.+?)\s*的\s*(?P<name>[^，。,；;（）()]+?合同)",
+            # 于2026年5月25日签订的xxx（合同编号：yyy）
+            r"于\s*(?P<date>\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)\s*签[订定](?:了|的)?\s*(?P<name>[^，。,；;（）()]+?合同)\s*[（(]\s*(?:合同编号|编号)\s*[：:]\s*(?P<number>.+?号)\s*[）)]",
+        ]
 
-        elif field_key == 'main_contract_number':
-            # 主合同编号：标准化后比较
-            s_clean = re.sub(r'[\s\-]', '', supplement_value)
-            m_clean = re.sub(r'[\s\-]', '', main_value)
-            return s_clean == m_clean
+        for pattern in patterns:
+            match = re.search(pattern, normalized)
+            if not match:
+                continue
+            result["sign_date"] = self._normalize_date(match.group("date"))
+            result["contract_name"] = self._normalize_contract_name(match.group("name"))
+            result["contract_numbers"] = self._expand_contract_numbers(match.group("number"))
+            return result
 
-        # 默认：精确匹配
-        return supplement_value == main_value
+        # 兜底：分散抽取日期、合同名称、编号。
+        date = self._extract_date_after_signed(normalized)
+        if date:
+            result["sign_date"] = date
+
+        name_match = re.search(r"《([^》]+?合同)》", normalized)
+        if name_match:
+            result["contract_name"] = self._normalize_contract_name(name_match.group(1))
+
+        number_match = re.search(r"(?:合同编号|原合同编号|主合同编号)\s*[：:]\s*([^，。,；;）)\n]+)", normalized)
+        if number_match:
+            result["contract_numbers"] = self._expand_contract_numbers(number_match.group(1))
+
+        return result
+
+    def _extract_parties(self, text: str) -> Dict[str, List[str]]:
+        parties = {"party_a": [], "party_b": []}
+        alias_to_role = {alias: role for role, aliases in ROLE_ALIASES.items() for alias in aliases}
+
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or len(line) > 120:
+                continue
+
+            match = re.match(r"^(?P<label>甲方|乙方)(?:[（(](?P<alias>[^）)]+)[）)])?\s*[：:]\s*(?P<name>.+)$", line)
+            if match:
+                role = "party_a" if match.group("label") == "甲方" else "party_b"
+                name = self._clean_party_name(match.group("name"))
+                if name:
+                    parties[role].append(name)
+                continue
+
+            match = re.match(
+                r"^(?P<label>出卖人|卖方|出售方|转让方|出租人|委托方|发包方|服务提供方|买受人|买方|购买方|受让方|承租人|租受人|受托方|承包方|服务接受方)"
+                r"(?:[（(]以下简称(?P<role>甲方|乙方)[）)])?\s*[：:]\s*(?P<name>.+)$",
+                line
+            )
+            if match:
+                role = "party_a" if match.group("role") == "甲方" else "party_b" if match.group("role") == "乙方" else alias_to_role.get(match.group("label"))
+                name = self._clean_party_name(match.group("name"))
+                if role and name:
+                    parties[role].append(name)
+
+        return {role: self._dedupe(values) for role, values in parties.items()}
+
+    def _clean_party_name(self, value: str) -> str:
+        value = re.split(r"\s{2,}|授权|签订日期|法定代表人|地址|统一社会信用代码", value.strip())[0]
+        value = re.sub(r"[：:]\s*$", "", value).strip()
+        if not value or value in {"甲方", "乙方", "/", "（盖章）", "(盖章)"}:
+            return ""
+        if any(token in value for token in ["盖章", "签字", "签章"]):
+            return ""
+        return value
+
+    def _extract_main_sign_date(self, text: str) -> Optional[str]:
+        match = re.search(r"签[订定]日期\s*[：:]?\s*(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)", text)
+        if match:
+            return self._normalize_date(match.group(1))
+        return self._extract_date_after_signed(text)
+
+    def _extract_date_after_signed(self, text: str) -> Optional[str]:
+        match = re.search(r"于\s*(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)\s*签[订定]", text)
+        if match:
+            return self._normalize_date(match.group(1))
+        return None
+
+    def _extract_main_contract_name(self, text: str) -> Optional[Dict]:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+
+        for line in lines[:30]:
+            match = re.search(r"(【[^】]+】[^。\n]{0,40}?合同)", line)
+            if match:
+                return self._normalize_contract_name(match.group(1))
+
+        for line in lines[:30]:
+            if "合同" in line and "合同编号" not in line and "签订" not in line and len(line) <= 80:
+                return self._normalize_contract_name(line)
+
+        return None
+
+    def _extract_main_contract_numbers(self, text: str) -> List[str]:
+        for line in text.splitlines()[:30]:
+            if "合同编号" not in line:
+                continue
+            raw = re.split(r"合同编号\s*[：:]", line, maxsplit=1)
+            if len(raw) != 2:
+                continue
+            value = raw[1].strip()
+            if value and value not in {"号", "：", ":"} and re.search(r"[A-Za-z0-9\u4e00-\u9fff]", value.replace("号", "")):
+                return self._expand_contract_numbers(value)
+
+        compact = self._compact_lines(text)
+        patterns = [
+            r"合同编号\s*[：:]\s*(.+?号)",
+            r"合同编号\s*[：:]\s*([A-Za-z0-9\u4e00-\u9fff（）()【】\-\s、,，]+?)(?=签[订定]日期|甲方|乙方|出卖人|买受人|项目名称|$)",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, compact)
+            if match:
+                value = match.group(1).strip()
+                if value and not value.startswith("号"):
+                    return self._expand_contract_numbers(value)
+        return []
+
+    def _detect_location_reference(self, text: str) -> bool:
+        return bool(re.search(
+            r"(房产位置|厂房位置|房屋位置)\s*(?:为|：|:)|"
+            r"坐落于|房号\s*(?:为|：|:)|"
+            r"(?:厂房编号|房产编号|物业编号|房屋编号)\s*(?:为|：|:)",
+            text
+        ))
+
+    def _detect_area_reference(self, text: str) -> bool:
+        return bool(re.search(r"(签约面积|预测建筑面积|房产面积|房屋面积|面积为|面积共)", text))
+
+    def _extract_property_location(self, text: str) -> Optional[str]:
+        candidates: List[str] = []
+        patterns = [
+            r"(?:房产位置|厂房位置|房屋位置)\s*(?:为|：|:)\s*([^，。,；;\n]+)",
+            r"坐落于\s*([^。\n]+)",
+            r"第\s*[\w一二三四五六七八九十]+\s*(?:期|区)?[^。\n]{0,30}?号楼[^。\n]{0,30}?层[^。\n]{0,30}?(?:编号为\s*[\w#-]+)?",
+            r"编号为\s*([\w#-]+)",
+        ]
+        for pattern in patterns:
+            for match in re.finditer(pattern, text):
+                value = match.group(1) if match.groups() else match.group(0)
+                value = value.strip()
+                if value and value not in candidates:
+                    candidates.append(value)
+
+        if candidates:
+            return " ".join(candidates[:3])
+        return None
+
+    def _extract_area(self, text: str) -> Optional[str]:
+        patterns = [
+            r"(?:签约面积|预测建筑面积|建筑面积|房屋面积)(?:共|为|：|:)?\s*(\d+(?:\.\d+)?)\s*(?:平方米|㎡|m²)",
+            r"面积(?:共|为|：|:)?\s*(\d+(?:\.\d+)?)\s*(?:平方米|㎡|m²)",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, text)
+            if match:
+                return self._normalize_area(match.group(1))
+        return None
+
+    def _check_fixed_clauses(self, supplement_text: str) -> Dict:
+        checks = {
+            "原合同继续适用": [
+                "除本补充协议约定的事项外",
+                "未约定的",
+                "按原合同执行",
+                "按照原合同约定执行",
+            ],
+            "组成部分": [
+                "本补充协议为原合同的组成部分",
+                "作为原合同组成部分",
+            ],
+            "冲突适用补充协议": [
+                "有冲突之处，适用本补充协议",
+                "不一致的，以本补充协议为准",
+                "冲突之处适用本补充协议",
+            ],
+            "生效份数效力": [
+                "生效",
+                "一式",
+                "同等法律效力",
+            ],
+        }
+
+        missing = []
+        compact = re.sub(r"\s+", "", supplement_text)
+        for name, signals in checks.items():
+            if not any(re.sub(r"\s+", "", signal) in compact for signal in signals):
+                missing.append(name)
+
+        matched = not missing
+        return {
+            "field_key": "fixed_clauses",
+            "field_name": FIELD_NAMES["fixed_clauses"],
+            "supplement_value": "完整" if matched else f"缺少：{'、'.join(missing)}",
+            "main_value": "不适用",
+            "matched": matched,
+            "suggestion": None if matched else "请补充或核实补充协议固定条款"
+        }
+
+    def _compare_parties(self, supplement: Dict, main: Dict) -> List[Dict]:
+        items = []
+        supp_parties = supplement.get("parties", {})
+        main_parties = main.get("parties", {})
+
+        for role in ["party_a", "party_b"]:
+            supp_values = supp_parties.get(role, [])
+            main_values = main_parties.get(role, [])
+            supp_value = supp_values[0] if supp_values else ""
+            main_value = main_values[0] if main_values else ""
+            matched = bool(supp_value and main_value and self._normalize_party(supp_value) == self._normalize_party(main_value))
+            suggestion = None
+            if not matched:
+                if main_value:
+                    suggestion = f"主合同对应主体为“{main_value}”，请确认补充协议主体是否正确"
+                else:
+                    suggestion = "主合同中未识别到对应主体，请人工核实"
+
+            items.append({
+                "field_key": role,
+                "field_name": FIELD_NAMES[role],
+                "supplement_value": supp_value,
+                "main_value": main_value,
+                "matched": matched,
+                "suggestion": suggestion
+            })
+
+        return items
+
+    def _compare_simple(self, field_key: str, supplement_value: Optional[str], main_value: Optional[str], mismatch_hint: str) -> Dict:
+        matched = bool(supplement_value and main_value and supplement_value == main_value)
+        suggestion = None if matched else (f"主合同中该字段为“{main_value}”，请确认补充协议是否填写正确" if main_value else mismatch_hint)
+        return {
+            "field_key": field_key,
+            "field_name": FIELD_NAMES[field_key],
+            "supplement_value": supplement_value or "",
+            "main_value": main_value or "",
+            "matched": matched,
+            "suggestion": suggestion
+        }
+
+    def _compare_contract_name(self, supplement_name: Optional[Dict], main_name: Optional[Dict]) -> Dict:
+        matched = False
+        if supplement_name and main_name:
+            matched = self._contract_name_matches(supplement_name, main_name)
+
+        return {
+            "field_key": "contract_name",
+            "field_name": FIELD_NAMES["contract_name"],
+            "supplement_value": self._display_contract_name(supplement_name),
+            "main_value": self._display_contract_name(main_name),
+            "matched": matched,
+            "suggestion": None if matched else "请核实补充协议引用的原合同名称是否与主合同标题一致"
+        }
+
+    def _compare_contract_numbers(self, supplement_numbers: Sequence[str], main_numbers: Sequence[str]) -> Dict:
+        supp_set = {self._normalize_contract_number(n) for n in supplement_numbers if n}
+        main_set = {self._normalize_contract_number(n) for n in main_numbers if n}
+
+        matched = bool(supp_set and main_set and supp_set == main_set)
+        if not matched and supp_set and main_set:
+            matched = bool(supp_set & main_set) and supp_set.issubset(main_set)
+
+        suggestion = None
+        if not matched:
+            if not main_set:
+                suggestion = "主合同中未识别到合同编号，请人工核实"
+            elif supp_set.isdisjoint(main_set):
+                suggestion = "补充协议引用的合同编号与主合同编号无交集"
+            else:
+                suggestion = "补充协议引用的合同编号与主合同编号仅部分匹配"
+
+        return {
+            "field_key": "contract_number",
+            "field_name": FIELD_NAMES["contract_number"],
+            "supplement_value": "、".join(supplement_numbers),
+            "main_value": "、".join(main_numbers),
+            "matched": matched,
+            "suggestion": suggestion
+        }
+
+    def _compare_location(self, supplement_location: Optional[str], main_location: Optional[str]) -> Dict:
+        matched = bool(
+            supplement_location and main_location and
+            self._normalize_location(supplement_location) == self._normalize_location(main_location)
+        )
+        return {
+            "field_key": "property_location",
+            "field_name": FIELD_NAMES["property_location"],
+            "supplement_value": supplement_location or "",
+            "main_value": main_location or "",
+            "matched": matched,
+            "suggestion": None if matched else "补充协议引用的房产位置与主合同不一致或识别不完整"
+        }
+
+    def _compare_area(self, supplement_area: Optional[str], main_area: Optional[str]) -> Dict:
+        matched = bool(supplement_area and main_area and self._normalize_area(supplement_area) == self._normalize_area(main_area))
+        return {
+            "field_key": "area",
+            "field_name": FIELD_NAMES["area"],
+            "supplement_value": supplement_area or "",
+            "main_value": main_area or "",
+            "matched": matched,
+            "suggestion": None if matched else "补充协议签约面积与主合同预测建筑面积不一致"
+        }
+
+    def _contract_name_matches(self, supplement_name: Dict, main_name: Dict) -> bool:
+        supp_full = supplement_name.get("full", "")
+        main_full = main_name.get("full", "")
+        if supp_full == main_full:
+            return True
+        if self._append_contract_suffix(supp_full) == main_full:
+            return True
+        if supplement_name.get("project") and main_name.get("project"):
+            return (
+                supplement_name.get("project") == main_name.get("project") and
+                supplement_name.get("type") == main_name.get("type")
+            )
+        return False
+
+    def _normalize_contract_name(self, name: str) -> Dict:
+        name = self._normalize_general(name)
+        name = re.sub(r"^[《]+|[》]+$", "", name)
+
+        result = {"full": name}
+        match = re.match(r"^【(?P<project>[^】]+)】(?P<type>.+)$", name)
+        if match:
+            result["project"] = self._normalize_general(match.group("project"))
+            result["type"] = self._normalize_general(match.group("type"))
+        return result
+
+    def _display_contract_name(self, value: Optional[Dict]) -> str:
+        return value.get("full", "") if value else ""
+
+    def _append_contract_suffix(self, name: str) -> str:
+        return name if name.endswith("合同") else f"{name}合同"
+
+    def _expand_contract_numbers(self, raw: str) -> List[str]:
+        raw = self._normalize_general(raw)
+        raw = raw.strip(" ：:，,。；;")
+        raw = re.sub(r"^(合同编号|主合同编号|原合同编号)\s*[：:]", "", raw)
+        raw = raw.replace("，", "、").replace(",", "、").replace("；", "、").replace(";", "、")
+        raw = re.sub(r"\s+", "", raw)
+
+        suffix_has_hao = raw.endswith("号")
+        raw_without_hao = raw[:-1] if suffix_has_hao else raw
+        parts = [part for part in raw_without_hao.split("、") if part]
+        if not parts:
+            return []
+
+        first_match = re.match(r"^(.*?)(\d+)$", parts[0])
+        if not first_match or len(parts) == 1:
+            return [raw if suffix_has_hao else f"{raw}号"]
+
+        prefix = first_match.group(1)
+        expanded = []
+        for part in parts:
+            if re.fullmatch(r"\d+", part):
+                expanded.append(f"{prefix}{part}号")
+            else:
+                expanded.append(f"{part}号" if not part.endswith("号") else part)
+        return expanded
+
+    def _normalize_contract_number(self, value: str) -> str:
+        value = self._normalize_general(value)
+        value = re.sub(r"\s+", "", value)
+        value = value[:-1] if value.endswith("号") else value
+        return value
+
+    def _normalize_party(self, value: str) -> str:
+        return re.sub(r"[\s,。，、（）()]", "", self._normalize_general(value))
+
+    def _normalize_area(self, value: str) -> str:
+        match = re.search(r"\d+(?:\.\d+)?", str(value))
+        if not match:
+            return ""
+        number = float(match.group(0))
+        return f"{number:g}㎡"
+
+    def _normalize_date(self, value: str) -> str:
+        match = re.search(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", value)
+        if not match:
+            return self._normalize_general(value)
+        year, month, day = match.groups()
+        return f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+
+    def _normalize_location(self, value: str) -> str:
+        return re.sub(r"[\s,。，、；;（）()]", "", self._normalize_general(value))
+
+    def _normalize_general(self, value: str) -> str:
+        value = unicodedata.normalize("NFKC", str(value or ""))
+        return re.sub(r"\s+", " ", value).strip()
+
+    def _compact_lines(self, text: str) -> str:
+        return re.sub(r"\s+", "", self._normalize_general(text))
+
+    def _dedupe(self, values: Sequence[str]) -> List[str]:
+        result = []
+        seen = set()
+        for value in values:
+            key = self._normalize_party(value)
+            if key and key not in seen:
+                seen.add(key)
+                result.append(value)
+        return result
+
+    def _available_keys(self, info: Dict) -> List[str]:
+        keys = []
+        if info.get("parties", {}).get("party_a"):
+            keys.append("party_a")
+        if info.get("parties", {}).get("party_b"):
+            keys.append("party_b")
+        for key in ["sign_date", "contract_name", "contract_numbers", "property_location", "area"]:
+            if info.get(key):
+                keys.append(key)
+        return keys
 
 
-# 创建全局实例
 header_comparator = HeaderComparator()
 
 
 def compare_headers(supplement_content: bytes, supplement_filename: str,
                     main_content: Optional[bytes] = None, main_filename: Optional[str] = None) -> Dict:
-    """
-    对比补充协议与主合同的抬头字段（便捷函数）
-
-    Args:
-        supplement_content: 补充协议内容
-        supplement_filename: 补充协议文件名
-        main_content: 主合同内容（可选）
-        main_filename: 主合同文件名（可选）
-
-    Returns:
-        对比结果字典
-    """
+    """对比补充协议与主合同的抬头字段（便捷函数）。"""
     return header_comparator.compare(
         supplement_content, supplement_filename,
         main_content, main_filename
