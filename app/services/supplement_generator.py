@@ -94,12 +94,13 @@ class SupplementGenerator:
 
         contract_name = self._display_contract_name(main_info.get("contract_name")) or self._display_contract_name(draft_info.get("contract_name"))
         contract_numbers = main_info.get("contract_numbers") or draft_info.get("contract_numbers") or []
+        contract_number_text = main_info.get("contract_number_text") or draft_info.get("contract_number_text") or "、".join(contract_numbers)
 
         return {
             "甲方": self._first(main_parties.get("party_a")) or self._first(draft_parties.get("party_a")) or ai_fields.get("甲方", ""),
             "乙方": self._first(main_parties.get("party_b")) or self._first(draft_parties.get("party_b")) or ai_fields.get("乙方", ""),
             "原合同签订日期": main_info.get("sign_date") or draft_info.get("sign_date") or ai_fields.get("原合同签订日期", ""),
-            "合同编号": "、".join(contract_numbers) or ai_fields.get("合同编号", ""),
+            "合同编号": contract_number_text or ai_fields.get("合同编号", ""),
             "原合同名称": contract_name or ai_fields.get("原合同名称", ""),
             "房产位置": main_info.get("property_location") or draft_info.get("property_location") or ai_fields.get("房产位置", ""),
             "签约面积": main_info.get("area") or draft_info.get("area") or ai_fields.get("签约面积", ""),

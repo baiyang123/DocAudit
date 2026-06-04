@@ -11,10 +11,14 @@
 """
 import re
 import unicodedata
+import json
 from io import BytesIO
 from typing import Dict, List, Optional, Sequence
 
+import requests
 from docx import Document
+
+from app.config.settings import DEEPSEEK_API_KEY, DEEPSEEK_API_URL
 
 try:
     from PyPDF2 import PdfReader
@@ -138,7 +142,7 @@ class HeaderComparator:
         items.extend(self._compare_parties(supplement, main))
         items.append(self._compare_simple("sign_date", supplement.get("sign_date"), main.get("sign_date"), "日期不一致"))
         items.append(self._compare_contract_name(supplement.get("contract_name"), main.get("contract_name")))
-        items.append(self._compare_contract_numbers(supplement.get("contract_numbers", []), main.get("contract_numbers", [])))
+        items.append(self._compare_contract_numbers(supplement, main))
 
         if supplement.get("references_property_location"):
             items.append(self._compare_location(supplement.get("property_location"), main.get("property_location")))
@@ -182,18 +186,19 @@ class HeaderComparator:
         if info["references_area"]:
             info["area"] = self._extract_area(text)
 
-        return info
+        return self._apply_ai_extraction_fallback(text, info, is_supplement=True)
 
     def extract_main_info(self, text: str) -> Dict:
         """抽取主合同基础信息。"""
-        return {
+        info = {
             "parties": self._extract_parties(text),
             "sign_date": self._extract_main_sign_date(text),
             "contract_name": self._extract_main_contract_name(text),
-            "contract_numbers": self._extract_main_contract_numbers(text),
             "property_location": self._extract_property_location(text),
             "area": self._extract_area(text),
         }
+        info.update(self._extract_main_contract_number_info(text))
+        return self._apply_ai_extraction_fallback(text, info, is_supplement=False)
 
     def _extract_original_contract_reference(self, text: str) -> Dict:
         normalized = self._compact_lines(text)
@@ -204,6 +209,8 @@ class HeaderComparator:
             r"于\s*(?P<date>\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)\s*签[订定](?:了|的)?\s*《(?P<name>[^》]+)》\s*[（(]\s*合同编号\s*[：:]\s*(?P<number>.+?号)\s*[）)]",
             # 于2026年5月25日签订的编号为yyy的xxx（以下简称“原合同”）
             r"于\s*(?P<date>\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)\s*签[订定](?:了|的)?\s*编号为\s*(?P<number>.+?)\s*的\s*(?P<name>[^，。,；;（）()]+?合同)",
+            # 于2025-02-28签定编号为yyy的【xxx】合同（下称“原合同”）
+            r"于\s*(?P<date>\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s*签[订定](?:了|的)?\s*编号为\s*(?P<number>.+?)\s*的\s*(?P<name>[^，。,；;（）()]+?合同)",
             # 于2026年5月25日签订的xxx（合同编号：yyy）
             r"于\s*(?P<date>\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)\s*签[订定](?:了|的)?\s*(?P<name>[^，。,；;（）()]+?合同)\s*[（(]\s*(?:合同编号|编号)\s*[：:]\s*(?P<number>.+?号)\s*[）)]",
         ]
@@ -214,6 +221,7 @@ class HeaderComparator:
                 continue
             result["sign_date"] = self._normalize_date(match.group("date"))
             result["contract_name"] = self._normalize_contract_name(match.group("name"))
+            result["contract_number_text"] = self._clean_contract_number_text(match.group("number"))
             result["contract_numbers"] = self._expand_contract_numbers(match.group("number"))
             return result
 
@@ -228,6 +236,7 @@ class HeaderComparator:
 
         number_match = re.search(r"(?:合同编号|原合同编号|主合同编号)\s*[：:]\s*([^，。,；;）)\n]+)", normalized)
         if number_match:
+            result["contract_number_text"] = self._clean_contract_number_text(number_match.group(1))
             result["contract_numbers"] = self._expand_contract_numbers(number_match.group(1))
 
         return result
@@ -297,7 +306,7 @@ class HeaderComparator:
 
         return None
 
-    def _extract_main_contract_numbers(self, text: str) -> List[str]:
+    def _extract_main_contract_number_info(self, text: str) -> Dict:
         for line in text.splitlines()[:30]:
             if "合同编号" not in line:
                 continue
@@ -306,7 +315,10 @@ class HeaderComparator:
                 continue
             value = raw[1].strip()
             if value and value not in {"号", "：", ":"} and re.search(r"[A-Za-z0-9\u4e00-\u9fff]", value.replace("号", "")):
-                return self._expand_contract_numbers(value)
+                return {
+                    "contract_number_text": self._clean_contract_number_text(value),
+                    "contract_numbers": self._expand_contract_numbers(value),
+                }
 
         compact = self._compact_lines(text)
         patterns = [
@@ -318,8 +330,11 @@ class HeaderComparator:
             if match:
                 value = match.group(1).strip()
                 if value and not value.startswith("号"):
-                    return self._expand_contract_numbers(value)
-        return []
+                    return {
+                        "contract_number_text": self._clean_contract_number_text(value),
+                        "contract_numbers": self._expand_contract_numbers(value),
+                    }
+        return {"contract_number_text": "", "contract_numbers": []}
 
     def _detect_location_reference(self, text: str) -> bool:
         return bool(re.search(
@@ -338,18 +353,28 @@ class HeaderComparator:
             r"(?:房产位置|厂房位置|房屋位置)\s*(?:为|：|:)\s*([^，。,；;\n]+)",
             r"坐落于\s*([^。\n]+)",
             r"第\s*[\w一二三四五六七八九十]+\s*(?:期|区)?[^。\n]{0,30}?号楼[^。\n]{0,30}?层[^。\n]{0,30}?(?:编号为\s*[\w#-]+)?",
-            r"编号为\s*([\w#-]+)",
+            r"(?:厂房编号|房产编号|物业编号|房屋编号)\s*(?:为|：|:)\s*([\w#-]+)",
         ]
         for pattern in patterns:
             for match in re.finditer(pattern, text):
                 value = match.group(1) if match.groups() else match.group(0)
                 value = value.strip()
-                if value and value not in candidates:
+                if value and not self._is_duplicate_location_candidate(value, candidates):
                     candidates.append(value)
 
         if candidates:
             return " ".join(candidates[:3])
         return None
+
+    def _is_duplicate_location_candidate(self, value: str, candidates: Sequence[str]) -> bool:
+        normalized = self._normalize_location(value)
+        if not normalized:
+            return True
+        for candidate in candidates:
+            existing = self._normalize_location(candidate)
+            if normalized == existing or normalized in existing:
+                return True
+        return False
 
     def _extract_area(self, text: str) -> Optional[str]:
         patterns = [
@@ -457,7 +482,9 @@ class HeaderComparator:
             "suggestion": None if matched else "请核实补充协议引用的原合同名称是否与主合同标题一致"
         }
 
-    def _compare_contract_numbers(self, supplement_numbers: Sequence[str], main_numbers: Sequence[str]) -> Dict:
+    def _compare_contract_numbers(self, supplement: Dict, main: Dict) -> Dict:
+        supplement_numbers = supplement.get("contract_numbers", [])
+        main_numbers = main.get("contract_numbers", [])
         supp_set = {self._normalize_contract_number(n) for n in supplement_numbers if n}
         main_set = {self._normalize_contract_number(n) for n in main_numbers if n}
 
@@ -477,8 +504,8 @@ class HeaderComparator:
         return {
             "field_key": "contract_number",
             "field_name": FIELD_NAMES["contract_number"],
-            "supplement_value": "、".join(supplement_numbers),
-            "main_value": "、".join(main_numbers),
+            "supplement_value": supplement.get("contract_number_text") or "、".join(supplement_numbers),
+            "main_value": main.get("contract_number_text") or "、".join(main_numbers),
             "matched": matched,
             "suggestion": suggestion
         }
@@ -548,7 +575,7 @@ class HeaderComparator:
 
         suffix_has_hao = raw.endswith("号")
         raw_without_hao = raw[:-1] if suffix_has_hao else raw
-        parts = [part for part in raw_without_hao.split("、") if part]
+        parts = [part[:-1] if part.endswith("号") else part for part in raw_without_hao.split("、") if part]
         if not parts:
             return []
 
@@ -565,11 +592,152 @@ class HeaderComparator:
                 expanded.append(f"{part}号" if not part.endswith("号") else part)
         return expanded
 
+    def _apply_ai_extraction_fallback(self, text: str, info: Dict, is_supplement: bool) -> Dict:
+        if not DEEPSEEK_API_KEY or not text.strip():
+            return info
+
+        if not self._needs_ai_extraction(info, is_supplement):
+            return info
+
+        ai_info = self._extract_header_info_with_ai(text, is_supplement)
+        if not ai_info:
+            return info
+
+        parties = info.get("parties") or {"party_a": [], "party_b": []}
+        ai_parties = ai_info.get("parties") or {}
+        if not parties.get("party_a") and ai_parties.get("party_a"):
+            parties["party_a"] = [ai_parties["party_a"]]
+        if not parties.get("party_b") and ai_parties.get("party_b"):
+            parties["party_b"] = [ai_parties["party_b"]]
+        info["parties"] = parties
+
+        if not info.get("sign_date") and ai_info.get("sign_date"):
+            info["sign_date"] = self._normalize_date(ai_info["sign_date"])
+        if not info.get("contract_name") and ai_info.get("contract_name"):
+            info["contract_name"] = self._normalize_contract_name(ai_info["contract_name"])
+        if not info.get("contract_numbers") and ai_info.get("contract_numbers"):
+            info["contract_numbers"] = self._expand_ai_contract_numbers(ai_info["contract_numbers"])
+            info["contract_number_text"] = ai_info.get("contract_number_text") or "、".join(ai_info["contract_numbers"])
+        if self._is_weak_location(info.get("property_location")) and ai_info.get("property_location"):
+            info["property_location"] = ai_info["property_location"]
+        if not info.get("area") and ai_info.get("area"):
+            info["area"] = self._normalize_area(ai_info["area"])
+
+        return info
+
+    def _needs_ai_extraction(self, info: Dict, is_supplement: bool) -> bool:
+        parties = info.get("parties") or {}
+        missing_base = (
+            not parties.get("party_a")
+            or not parties.get("party_b")
+            or not info.get("sign_date")
+            or not info.get("contract_name")
+            or not info.get("contract_numbers")
+        )
+        weak_location = self._is_weak_location(info.get("property_location"))
+        missing_area = is_supplement and info.get("references_area") and not info.get("area")
+        return bool(missing_base or weak_location or missing_area)
+
+    def _extract_header_info_with_ai(self, text: str, is_supplement: bool) -> Dict:
+        prompt = f"""
+请从以下{'补充协议' if is_supplement else '主合同'}文本中抽取抬头/原合同引用字段，只输出 JSON，不要输出解释。
+
+输出 JSON schema:
+{{
+  "parties": {{"party_a": "", "party_b": ""}},
+  "sign_date": "YYYY-MM-DD 或空字符串",
+  "contract_name": "原合同/主合同名称，含【项目】标题则保留完整名称",
+  "contract_number_text": "合同编号原文",
+  "contract_numbers": ["合同编号1", "合同编号2"],
+  "property_location": "房产/厂房位置，尽量不要重复片段",
+  "area": "面积，如 13220㎡"
+}}
+
+抽取要求:
+1. 不要编造文本中没有的信息。
+2. contract_number_text 保留文本中的原始编号写法；contract_numbers 可用于比对，遇到 ABC-001、002号 可展开为 ABC-001号、ABC-002号。
+3. 补充协议中若引用原合同，请抽取被引用原合同的信息。
+4. 房产位置只保留位置和楼栋房号，不要把合同编号当作房产编号。
+
+文本:
+{self._limit_text(text, 12000)}
+""".strip()
+        headers = {
+            "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": "deepseek-chat",
+            "messages": [
+                {"role": "system", "content": "你是合同字段结构化抽取助手。只输出合法 JSON。"},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"},
+        }
+
+        try:
+            response = requests.post(DEEPSEEK_API_URL, headers=headers, json=payload, timeout=30)
+            response.raise_for_status()
+            content = response.json()["choices"][0]["message"]["content"]
+            data = json.loads(content)
+            return self._normalize_ai_header_info(data)
+        except Exception as e:
+            print(f"[抬头对比] AI 抽取兜底失败: {e}")
+            return {}
+
+    def _normalize_ai_header_info(self, data: Dict) -> Dict:
+        if not isinstance(data, dict):
+            return {}
+        parties = data.get("parties") if isinstance(data.get("parties"), dict) else {}
+        return {
+            "parties": {
+                "party_a": self._clean_party_name(str(parties.get("party_a") or "")),
+                "party_b": self._clean_party_name(str(parties.get("party_b") or "")),
+            },
+            "sign_date": self._normalize_general(data.get("sign_date") or ""),
+            "contract_name": self._normalize_general(data.get("contract_name") or ""),
+            "contract_number_text": self._clean_contract_number_text(str(data.get("contract_number_text") or "")),
+            "contract_numbers": data.get("contract_numbers") if isinstance(data.get("contract_numbers"), list) else [],
+            "property_location": self._normalize_general(data.get("property_location") or ""),
+            "area": self._normalize_general(data.get("area") or ""),
+        }
+
+    def _expand_ai_contract_numbers(self, values: Sequence[str]) -> List[str]:
+        result: List[str] = []
+        for value in values:
+            result.extend(self._expand_contract_numbers(str(value)))
+        return self._dedupe_general(result)
+
+    def _dedupe_general(self, values: Sequence[str]) -> List[str]:
+        result = []
+        seen = set()
+        for value in values:
+            key = self._normalize_general(value)
+            if key and key not in seen:
+                seen.add(key)
+                result.append(value)
+        return result
+
+    def _is_weak_location(self, value: Optional[str]) -> bool:
+        if not value:
+            return True
+        compact = self._normalize_location(value)
+        if len(compact) < 4:
+            return True
+        tokens = re.findall(r"第\d+号楼\d+层", compact)
+        return len(tokens) != len(set(tokens))
+
     def _normalize_contract_number(self, value: str) -> str:
         value = self._normalize_general(value)
         value = re.sub(r"\s+", "", value)
         value = value[:-1] if value.endswith("号") else value
         return value
+
+    def _clean_contract_number_text(self, value: str) -> str:
+        value = self._normalize_general(value)
+        value = re.sub(r"^(合同编号|主合同编号|原合同编号)\s*[：:]", "", value)
+        return value.strip(" ：:，,。；;")
 
     def _normalize_party(self, value: str) -> str:
         return re.sub(r"[\s,。，、（）()]", "", self._normalize_general(value))
@@ -584,6 +752,8 @@ class HeaderComparator:
     def _normalize_date(self, value: str) -> str:
         match = re.search(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日", value)
         if not match:
+            match = re.search(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", value)
+        if not match:
             return self._normalize_general(value)
         year, month, day = match.groups()
         return f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
@@ -594,6 +764,12 @@ class HeaderComparator:
     def _normalize_general(self, value: str) -> str:
         value = unicodedata.normalize("NFKC", str(value or ""))
         return re.sub(r"\s+", " ", value).strip()
+
+    def _limit_text(self, value: str, max_length: int) -> str:
+        value = value or ""
+        if len(value) <= max_length:
+            return value
+        return value[:max_length] + "\n...[内容已截断]"
 
     def _compact_lines(self, text: str) -> str:
         return re.sub(r"\s+", "", self._normalize_general(text))
