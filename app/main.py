@@ -99,11 +99,11 @@ assets_dir = os.path.join(BASE_DIR, "templates", "assets")
 os.makedirs(assets_dir, exist_ok=True)
 app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
-# 处理 favicon 请求 - 直接返回文件
+# 处理 favicon 请求 - 直接返回文件（vite 把 public 目录内容复制到 templates 根目录）
 from fastapi.responses import FileResponse
 @app.get("/favicon.ico", include_in_schema=False)
 async def favicon():
-    return FileResponse(os.path.join(assets_dir, "favicon.ico"))
+    return FileResponse(os.path.join(BASE_DIR, "templates", "favicon.ico"))
 
 TEMPLATE_PATH = os.path.join(BASE_DIR, "templates", "index.html")
 
