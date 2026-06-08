@@ -494,6 +494,10 @@ async def generate_supplement(
         "filled_fields": result.get("filled_fields", []),
         "missing_fields": result.get("missing_fields", []),
         "generated_clauses": result.get("generated_clauses", []),
+        "main_contract_fields": result.get("main_contract_fields", {}),
+        "main_contract_field_details": result.get("main_contract_field_details", {}),
+        "main_contract_needs_review": result.get("main_contract_needs_review", False),
+        "main_contract_quality": result.get("main_contract_quality", {}),
         "source_summary": result.get("source_summary", {}),
         "can_audit": True,
     }

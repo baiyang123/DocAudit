@@ -136,6 +136,25 @@ def test_generation_prefers_enhanced_scanned_main_contract_header(monkeypatch):
                 "property_location": "1号楼101",
                 "area": "1200㎡",
             },
+            "fields": {
+                "parties": {
+                    "party_a": ["增强甲方公司"],
+                    "party_b": ["增强乙方公司"],
+                },
+                "sign_date": "2026-02-28",
+            },
+            "field_details": {
+                "party_a": {
+                    "value": "增强甲方公司",
+                    "source": "deepseek_ocr_structured",
+                    "evidence": "甲方：增强甲方公司",
+                    "confidence": "中",
+                    "needs_review": True,
+                    "corrected": False,
+                }
+            },
+            "needs_review": True,
+            "quality": {"header_score": 5, "needs_review": True},
         },
     )
 
@@ -151,3 +170,6 @@ def test_generation_prefers_enhanced_scanned_main_contract_header(monkeypatch):
     assert "乙方：增强乙方公司" in text
     assert "双方于2026-02-28签定编号为SCAN-001号的增强厂房定制合同" in text
     assert result["source_summary"]["main_contract_scanned"] is True
+    assert result["main_contract_needs_review"] is True
+    assert result["main_contract_field_details"]["party_a"]["value"] == "增强甲方公司"
+    assert result["main_contract_quality"]["header_score"] == 5

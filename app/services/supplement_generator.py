@@ -85,12 +85,17 @@ class SupplementGenerator:
             "filled_fields": filled_fields,
             "missing_fields": self._dedupe(missing_fields),
             "generated_clauses": self._generated_clause_names(clause_info),
+            "main_contract_fields": main_context.get("fields", {}),
+            "main_contract_field_details": main_context.get("field_details", {}),
+            "main_contract_needs_review": bool(main_context.get("needs_review")),
+            "main_contract_quality": main_context.get("quality", {}),
             "source_summary": {
                 "has_requirement": bool((requirement_text or "").strip()),
                 "has_main_contract": bool(main_contract_content),
                 "has_draft": bool(draft_content),
                 "main_contract_scanned": bool(main_context.get("is_scanned")),
                 "main_contract_warnings": main_context.get("warnings", []),
+                "main_contract_cache_hit": bool(main_context.get("cache_hit")),
             },
         }
 

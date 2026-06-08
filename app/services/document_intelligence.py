@@ -2,6 +2,8 @@ import json
 import os
 import re
 import unicodedata
+import copy
+import hashlib
 from io import BytesIO
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -29,6 +31,9 @@ SCANNED_TEXT_THRESHOLD = 80
 class DocumentIntelligenceService:
     """增强扫描件/图片的文本和主合同抬头字段抽取。"""
 
+    def __init__(self):
+        self._context_cache: Dict[str, Dict[str, Any]] = {}
+
     def extract_contract_context(
         self,
         file_content: bytes,
@@ -39,6 +44,12 @@ class DocumentIntelligenceService:
         fallback_max_pages: int = 5,
         use_ai: bool = True,
     ) -> Dict[str, Any]:
+        cache_key = self._build_cache_key(file_content, filename, header_only, max_pages, fallback_max_pages, use_ai)
+        if cache_key in self._context_cache:
+            cached = copy.deepcopy(self._context_cache[cache_key])
+            cached["cache_hit"] = True
+            return cached
+
         ext = os.path.splitext(filename or "")[1].lower()
         pages: List[Dict[str, Any]] = []
         warnings: List[str] = []
@@ -85,14 +96,52 @@ class DocumentIntelligenceService:
                     text = fallback_text
                     header_info = fallback_header_info
 
-        return {
+        field_details = self._build_field_details(header_info, is_scanned=is_scanned)
+        quality = self._build_quality_summary(
+            text=text,
+            pages=pages,
+            is_scanned=is_scanned,
+            header_info=header_info,
+            warnings=warnings,
+            field_details=field_details,
+        )
+        result = {
             "text": text,
             "pages": pages,
             "is_scanned": is_scanned,
             "header_info": header_info,
+            "fields": header_info,
+            "field_details": field_details,
             "warnings": warnings,
+            "quality": quality,
+            "needs_review": any(detail.get("needs_review") for detail in field_details.values()),
             "source": "ocr_deepseek" if header_info else ("ocr" if is_scanned else "text"),
+            "cache_hit": False,
         }
+        self._context_cache[cache_key] = copy.deepcopy(result)
+        return result
+
+    def clear_cache(self) -> None:
+        self._context_cache.clear()
+
+    def _build_cache_key(
+        self,
+        file_content: bytes,
+        filename: str,
+        header_only: bool,
+        max_pages: int,
+        fallback_max_pages: int,
+        use_ai: bool,
+    ) -> str:
+        digest = hashlib.sha256(file_content).hexdigest()
+        return "|".join([
+            digest,
+            filename or "",
+            str(header_only),
+            str(max_pages),
+            str(fallback_max_pages),
+            str(use_ai),
+        ])
 
     def _needs_more_header_pages(self, header_info: Dict[str, Any]) -> bool:
         return self._header_score(header_info) < 4
@@ -110,6 +159,61 @@ class DocumentIntelligenceService:
             if header_info.get(key):
                 score += 1
         return score
+
+    def _build_field_details(self, header_info: Dict[str, Any], *, is_scanned: bool) -> Dict[str, Dict[str, Any]]:
+        if not header_info:
+            return {}
+
+        evidence = header_info.get("evidence", "")
+        source = header_info.get("source") or ("deepseek_ocr_structured" if is_scanned else "text")
+        corrected_fields = set(header_info.get("_corrected_fields") or [])
+        details: Dict[str, Dict[str, Any]] = {}
+
+        field_values = {
+            "party_a": self._first((header_info.get("parties") or {}).get("party_a")),
+            "party_b": self._first((header_info.get("parties") or {}).get("party_b")),
+            "sign_date": header_info.get("sign_date", ""),
+            "contract_name": (header_info.get("contract_name") or {}).get("full", "") if isinstance(header_info.get("contract_name"), dict) else header_info.get("contract_name", ""),
+            "contract_number": header_info.get("contract_number_text") or self._first(header_info.get("contract_numbers")),
+            "property_location": header_info.get("property_location", ""),
+            "area": header_info.get("area", ""),
+        }
+
+        for key, value in field_values.items():
+            if not value:
+                continue
+            corrected = key in corrected_fields
+            details[key] = {
+                "value": value,
+                "source": source,
+                "evidence": evidence,
+                "confidence": "中" if corrected or is_scanned else "高",
+                "needs_review": bool(is_scanned and key in {"party_a", "party_b", "contract_number", "contract_name", "sign_date", "property_location", "area"}),
+                "corrected": corrected,
+            }
+        return details
+
+    def _build_quality_summary(
+        self,
+        *,
+        text: str,
+        pages: List[Dict[str, Any]],
+        is_scanned: bool,
+        header_info: Dict[str, Any],
+        warnings: List[str],
+        field_details: Dict[str, Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        required = ["party_a", "party_b", "sign_date", "contract_name", "contract_number"]
+        missing = [key for key in required if key not in field_details]
+        return {
+            "text_length": len(text or ""),
+            "page_count": len(pages),
+            "is_scanned": is_scanned,
+            "header_score": self._header_score(header_info),
+            "missing_required_fields": missing,
+            "warning_count": len(warnings),
+            "needs_review": any(detail.get("needs_review") for detail in field_details.values()),
+        }
 
     def _extract_docx_text(self, file_content: bytes) -> str:
         doc = Document(BytesIO(file_content))
@@ -309,13 +413,27 @@ OCR 文本:
 
         parties = data.get("parties") if isinstance(data.get("parties"), dict) else {}
         contract_numbers = data.get("contract_numbers") if isinstance(data.get("contract_numbers"), list) else []
-        contract_name = self._normalize_contract_name_text(data.get("contract_name") or "", filename)
+        corrected_fields = set()
+        raw_contract_name = self._normalize_general(data.get("contract_name") or "")
+        contract_name = self._normalize_contract_name_text(raw_contract_name, filename)
+        if contract_name and raw_contract_name and contract_name != raw_contract_name:
+            corrected_fields.add("contract_name")
         contract_number_text = self._clean_contract_number_text(str(data.get("contract_number_text") or ""))
-        contract_number_text = self._repair_contract_number_text(contract_number_text, filename, contract_name)
+        repaired_contract_number_text = self._repair_contract_number_text(contract_number_text, filename, contract_name)
+        if repaired_contract_number_text and repaired_contract_number_text != contract_number_text:
+            corrected_fields.add("contract_number")
+        contract_number_text = repaired_contract_number_text
         if not contract_numbers and contract_number_text:
             contract_numbers = [contract_number_text]
         else:
-            contract_numbers = [self._repair_contract_number_text(str(value), filename, contract_name) for value in contract_numbers]
+            repaired_numbers = []
+            for value in contract_numbers:
+                raw_value = str(value)
+                repaired_value = self._repair_contract_number_text(raw_value, filename, contract_name)
+                if repaired_value != raw_value:
+                    corrected_fields.add("contract_number")
+                repaired_numbers.append(repaired_value)
+            contract_numbers = repaired_numbers
 
         result = {
             "parties": {
@@ -330,6 +448,7 @@ OCR 文本:
             "area": self._normalize_area(data.get("area") or ""),
             "evidence": self._normalize_general(data.get("evidence") or ""),
             "source": "deepseek_ocr_structured",
+            "_corrected_fields": sorted(corrected_fields),
         }
         return {key: value for key, value in result.items() if value not in ("", None, [], {})}
 
@@ -464,6 +583,11 @@ OCR 文本:
 
     def _list_value(self, value: str) -> List[str]:
         return [value] if value else []
+
+    def _first(self, values: Any) -> str:
+        if isinstance(values, list):
+            return values[0] if values else ""
+        return values or ""
 
     def _dedupe(self, values: Sequence[str]) -> List[str]:
         result = []

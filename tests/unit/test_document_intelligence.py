@@ -102,3 +102,46 @@ def test_normalize_ai_header_repairs_sales_contract_number_from_filename_and_con
 
     assert result["contract_number_text"] == "联东U谷-广州黄埔南湾企业港-销售-2020-021号"
     assert result["contract_numbers"] == ["联东U谷-广州黄埔南湾企业港-销售-2020-021号"]
+    assert "contract_number" in result["_corrected_fields"]
+
+
+def test_extract_contract_context_returns_field_details_and_cache(monkeypatch):
+    service = DocumentIntelligenceService()
+
+    calls = {"ocr": 0}
+
+    monkeypatch.setattr(service, "_extract_pdf_text", lambda *args, **kwargs: ("", []))
+
+    def fake_ocr_pages(file_content, max_pages, warnings, **kwargs):
+        calls["ocr"] += 1
+        return [{"page": 1, "text": "扫描 OCR 文本", "source": "ocr"}]
+
+    monkeypatch.setattr(service, "_ocr_pdf_pages", fake_ocr_pages)
+    monkeypatch.setattr(
+        service,
+        "_extract_header_info_with_ai",
+        lambda text, warnings, **kwargs: {
+            "parties": {
+                "party_a": ["甲方公司"],
+                "party_b": ["乙方公司"],
+            },
+            "sign_date": "2026-02-28",
+            "contract_name": {"full": "厂房定制合同"},
+            "contract_number_text": "ABC-001号",
+            "contract_numbers": ["ABC-001号"],
+            "evidence": "出卖人：甲方公司；买受人：乙方公司",
+            "source": "deepseek_ocr_structured",
+            "_corrected_fields": ["contract_number"],
+        },
+    )
+
+    first = service.extract_contract_context(b"%PDF-cache", "main.pdf", header_only=True)
+    second = service.extract_contract_context(b"%PDF-cache", "main.pdf", header_only=True)
+
+    assert calls["ocr"] == 1
+    assert first["cache_hit"] is False
+    assert second["cache_hit"] is True
+    assert first["needs_review"] is True
+    assert first["field_details"]["contract_number"]["needs_review"] is True
+    assert first["field_details"]["contract_number"]["corrected"] is True
+    assert first["quality"]["header_score"] == 5
