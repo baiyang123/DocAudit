@@ -85,3 +85,39 @@ def test_header_comparator_expands_multiple_contract_numbers_without_area_false_
         "U谷-江门鹤山工业城项目(金邑)-销售--2026-004号",
     ]
     assert info["references_area"] is False
+
+
+def test_header_comparator_prefers_enhanced_scanned_main_contract_header(monkeypatch):
+    supplement = make_docx([
+        "补充协议",
+        "甲方：增强甲方公司",
+        "乙方：增强乙方公司",
+        "鉴于：甲、乙双方于2026年02月28日签订了《增强厂房定制合同》（合同编号：SCAN-001号）及其附件。",
+        "除本补充协议约定的事项外，甲乙双方的权利义务均按原合同执行。",
+        "本补充协议为原合同的组成部分，与原合同有冲突之处，适用本补充协议的约定。",
+        "本补充协议自甲乙双方盖章之日起生效，一式伍份，具有同等法律效力。",
+    ])
+    main = make_docx(["OCR 质量较差，规则无法稳定抽取"])
+
+    monkeypatch.setattr(
+        "app.services.document_intelligence.document_intelligence.extract_contract_context",
+        lambda *args, **kwargs: {
+            "text": "OCR 质量较差，规则无法稳定抽取",
+            "is_scanned": True,
+            "warnings": [],
+            "header_info": {
+                "parties": {
+                    "party_a": ["增强甲方公司"],
+                    "party_b": ["增强乙方公司"],
+                },
+                "sign_date": "2026-02-28",
+                "contract_name": {"full": "增强厂房定制合同"},
+                "contract_number_text": "SCAN-001号",
+                "contract_numbers": ["SCAN-001号"],
+            },
+        },
+    )
+
+    result = compare_headers(supplement, "supplement.docx", main, "main.pdf")
+
+    assert result["summary"] == {"total": 6, "matched": 6, "mismatched": 0}

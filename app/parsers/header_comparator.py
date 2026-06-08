@@ -130,10 +130,25 @@ class HeaderComparator:
             }
 
         supplement_text = self.extract_text(supplement_content, supplement_filename)
-        main_text = self.extract_text(main_content, main_filename or "")
+        from app.services.document_intelligence import document_intelligence
+
+        main_context = document_intelligence.extract_contract_context(
+            main_content,
+            main_filename or "",
+            header_only=True,
+        )
+        main_text = main_context.get("text") or self.extract_text(main_content, main_filename or "")
 
         supplement = self.extract_supplement_info(supplement_text)
-        main = self.extract_main_info(main_text)
+        main = self.extract_main_info(
+            main_text,
+            apply_ai_fallback=not bool(main_context.get("is_scanned") and main_context.get("header_info")),
+        )
+        main = self._merge_enhanced_header_info(
+            main,
+            main_context.get("header_info") or {},
+            prefer_enhanced=bool(main_context.get("is_scanned")),
+        )
 
         print(f"[抬头对比] 补充协议字段: {self._available_keys(supplement)}")
         print(f"[抬头对比] 主合同字段: {self._available_keys(main)}")
@@ -170,6 +185,27 @@ class HeaderComparator:
         print(f"[抬头对比] 完成: 匹配{matched_count}/{total_count}")
         return result
 
+    def _merge_enhanced_header_info(self, info: Dict, enhanced: Dict, prefer_enhanced: bool = False) -> Dict:
+        if not enhanced:
+            return info
+
+        merged = dict(info or {})
+        parties = dict(merged.get("parties") or {"party_a": [], "party_b": []})
+        enhanced_parties = enhanced.get("parties") or {}
+        for role in ["party_a", "party_b"]:
+            values = enhanced_parties.get(role) or []
+            if isinstance(values, str):
+                values = [values]
+            if values and (prefer_enhanced or not parties.get(role)):
+                parties[role] = self._dedupe([self._clean_party_name(value) for value in values if value])
+        merged["parties"] = parties
+
+        for key in ["sign_date", "contract_name", "contract_number_text", "contract_numbers", "property_location", "area"]:
+            value = enhanced.get(key)
+            if value and (prefer_enhanced or not merged.get(key) or (key == "property_location" and self._is_weak_location(merged.get(key)))):
+                merged[key] = value
+        return merged
+
     def extract_supplement_info(self, text: str) -> Dict:
         """抽取补充协议引用的原合同信息。"""
         info = {
@@ -188,7 +224,7 @@ class HeaderComparator:
 
         return self._apply_ai_extraction_fallback(text, info, is_supplement=True)
 
-    def extract_main_info(self, text: str) -> Dict:
+    def extract_main_info(self, text: str, apply_ai_fallback: bool = True) -> Dict:
         """抽取主合同基础信息。"""
         info = {
             "parties": self._extract_parties(text),
@@ -198,6 +234,8 @@ class HeaderComparator:
             "area": self._extract_area(text),
         }
         info.update(self._extract_main_contract_number_info(text))
+        if not apply_ai_fallback:
+            return info
         return self._apply_ai_extraction_fallback(text, info, is_supplement=False)
 
     def _extract_original_contract_reference(self, text: str) -> Dict:

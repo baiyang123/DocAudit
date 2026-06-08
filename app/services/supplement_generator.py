@@ -34,10 +34,23 @@ class SupplementGenerator:
 
         doc = Document(self.template_path)
         draft_text = self._extract_optional_text(draft_content, draft_filename)
-        main_text = self._extract_optional_text(main_contract_content, main_contract_filename)
+        main_context = self._extract_main_contract_context(main_contract_content, main_contract_filename)
+        main_text = main_context.get("text", "")
         template_text = self._extract_template_text(doc)
 
-        main_info = header_comparator.extract_main_info(main_text) if main_text else {}
+        main_info = (
+            header_comparator.extract_main_info(
+                main_text,
+                apply_ai_fallback=not bool(main_context.get("is_scanned") and main_context.get("header_info")),
+            )
+            if main_text
+            else {}
+        )
+        main_info = header_comparator._merge_enhanced_header_info(
+            main_info,
+            main_context.get("header_info") or {},
+            prefer_enhanced=bool(main_context.get("is_scanned")),
+        )
         draft_info = header_comparator.extract_supplement_info(draft_text) if draft_text else {}
         ai_generation_info = self._extract_generation_info_with_ai(
             requirement_text=requirement_text,
@@ -76,6 +89,8 @@ class SupplementGenerator:
                 "has_requirement": bool((requirement_text or "").strip()),
                 "has_main_contract": bool(main_contract_content),
                 "has_draft": bool(draft_content),
+                "main_contract_scanned": bool(main_context.get("is_scanned")),
+                "main_contract_warnings": main_context.get("warnings", []),
             },
         }
 
@@ -83,6 +98,16 @@ class SupplementGenerator:
         if not content:
             return ""
         return header_comparator.extract_text(content, filename or "")
+
+    def _extract_main_contract_context(self, content: Optional[bytes], filename: str) -> Dict[str, Any]:
+        if not content:
+            return {"text": "", "header_info": {}, "is_scanned": False, "warnings": []}
+        from app.services.document_intelligence import document_intelligence
+
+        context = document_intelligence.extract_contract_context(content, filename or "", header_only=True)
+        if not context.get("text"):
+            context["text"] = header_comparator.extract_text(content, filename or "")
+        return context
 
     def _extract_template_text(self, doc: Document) -> str:
         return "\n".join(para.text for para in doc.paragraphs if para.text.strip())

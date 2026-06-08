@@ -113,3 +113,41 @@ def test_generation_uses_ai_structured_clause_collection(monkeypatch):
     assert "一、第一项测试内容" in text
     assert "二、第二项测试内容" in text
     assert "三、除本补充协议约定的事项外" in text
+
+
+def test_generation_prefers_enhanced_scanned_main_contract_header(monkeypatch):
+    main_contract = make_docx_bytes(["OCR 质量较差，规则无法稳定抽取"])
+
+    monkeypatch.setattr(
+        "app.services.document_intelligence.document_intelligence.extract_contract_context",
+        lambda *args, **kwargs: {
+            "text": "OCR 质量较差，规则无法稳定抽取",
+            "is_scanned": True,
+            "warnings": [],
+            "header_info": {
+                "parties": {
+                    "party_a": ["增强甲方公司"],
+                    "party_b": ["增强乙方公司"],
+                },
+                "sign_date": "2026-02-28",
+                "contract_name": {"full": "增强厂房定制合同"},
+                "contract_number_text": "SCAN-001号",
+                "contract_numbers": ["SCAN-001号"],
+                "property_location": "1号楼101",
+                "area": "1200㎡",
+            },
+        },
+    )
+
+    result = supplement_generator.generate(
+        requirement_text="补充约定测试事项。",
+        main_contract_content=main_contract,
+        main_contract_filename="main.pdf",
+    )
+
+    text = extract_generated_text(result)
+
+    assert "甲方：增强甲方公司" in text
+    assert "乙方：增强乙方公司" in text
+    assert "双方于2026-02-28签定编号为SCAN-001号的增强厂房定制合同" in text
+    assert result["source_summary"]["main_contract_scanned"] is True
