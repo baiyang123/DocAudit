@@ -6,12 +6,13 @@ import uuid
 import concurrent.futures
 import threading
 import base64
+from pydantic import BaseModel, Field
 from fastapi import FastAPI, File, UploadFile, HTTPException, Form, BackgroundTasks
 from fastapi.responses import HTMLResponse, StreamingResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import uvicorn
-from typing import Optional
+from typing import Any, Optional
 
 import sys
 import os
@@ -36,6 +37,15 @@ MAX_AUDIT_FILE_SIZE = 20 * 1024 * 1024
 MAX_MAIN_CONTRACT_SIZE = 20 * 1024 * 1024
 MAX_TEMPLATE_FILE_SIZE = 20 * 1024 * 1024
 MAX_PREVIEW_FILE_SIZE = 20 * 1024 * 1024
+
+
+class FinalReviewRequest(BaseModel):
+    original_audit_result: str = ""
+    included_risks: list[dict[str, Any]] = Field(default_factory=list)
+    included_blanks: list[dict[str, Any]] = Field(default_factory=list)
+    included_company_issues: list[dict[str, Any]] = Field(default_factory=list)
+    included_header_issues: list[dict[str, Any]] = Field(default_factory=list)
+    standpoint: str = "liandong"
 
 
 async def read_upload_file_limited(file: UploadFile, max_size: int, label: str = "文件") -> bytes:
@@ -500,6 +510,47 @@ async def generate_supplement(
         "main_contract_quality": result.get("main_contract_quality", {}),
         "source_summary": result.get("source_summary", {}),
         "can_audit": True,
+    }
+
+
+@app.post("/api/audit/final-review")
+async def generate_final_review(payload: FinalReviewRequest):
+    """基于原始审核报告和未忽略事项生成可沟通的终审意见。"""
+    included_total = (
+        len(payload.included_risks)
+        + len(payload.included_blanks)
+        + len(payload.included_company_issues)
+        + len(payload.included_header_issues)
+    )
+    print(
+        "[API] 生成终审意见: "
+        f"原报告长度={len(payload.original_audit_result or '')}, "
+        f"纳入事项={included_total}"
+    )
+
+    try:
+        from app.core.audit_engine import build_final_review_prompt, call_deepseek_api
+
+        prompt = build_final_review_prompt(
+            original_audit_result=payload.original_audit_result,
+            included_risks=payload.included_risks,
+            included_blanks=payload.included_blanks,
+            included_company_issues=payload.included_company_issues,
+            included_header_issues=payload.included_header_issues,
+            standpoint=payload.standpoint,
+        )
+        final_review = call_deepseek_api(prompt, payload.standpoint)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[API] 生成终审意见失败: {e}")
+        raise HTTPException(status_code=500, detail=f"生成终审意见失败: {str(e)}")
+
+    return {
+        "success": True,
+        "final_review": final_review,
+        "included_count": included_total,
+        "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
 

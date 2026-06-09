@@ -402,6 +402,63 @@ def build_summary_prompt(chunk_results: list, standpoint: str = "liandong") -> s
     return prompt
 
 
+def build_final_review_prompt(
+    original_audit_result: str,
+    included_risks: list,
+    included_blanks: list,
+    included_company_issues: list,
+    included_header_issues: list,
+    standpoint: str = "liandong",
+) -> str:
+    """构建终审意见提示词，只纳入用户未忽略的问题。"""
+    import json
+
+    standpoint_names = {"liandong": "联东方", "counterparty": "相对方", "neutral": "中立"}
+    standpoint_label = standpoint_names.get(standpoint, "联东方")
+
+    included_payload = {
+        "risks": included_risks or [],
+        "blanks": included_blanks or [],
+        "company_issues": included_company_issues or [],
+        "header_issues": included_header_issues or [],
+    }
+
+    prompt = f"""
+你是一位资深合同审核专家，熟悉中国《民法典》、公司法、商业合同惯例及联东园区合同管理要求。
+
+{_get_standpoint_instruction(standpoint)}
+
+【任务】
+请基于“原始审核报告”和“本次纳入终审判断的问题”，重新生成一份可以直接发给业务、法务或审批人的终审意见（审查立场：{standpoint_label}）。
+
+【原始审核报告】
+{original_audit_result or "无"}
+
+【本次纳入终审判断的问题】
+{json.dumps(included_payload, ensure_ascii=False, indent=2)}
+
+【输出要求】
+1. 只根据“本次纳入终审判断的问题”形成最终结论；原始审核报告只用于理解上下文、法律依据和表达方式。
+2. 不要提及被忽略事项，不要提及用户忽略、用户操作、系统筛选、未忽略等内部流程。
+3. 不要输出“AI风险1”“风险编号清单”“JSON”或机械列表。
+4. 语言要专业、严谨、易懂，可以直接复制给他人沟通。
+5. 如果仍存在关键风险，明确说明是否建议暂缓签署、修改后签署或可继续推进。
+6. 如果没有纳入终审的问题，不要说“绝对无风险”，应表述为“基于本次审核范围，未发现影响继续推进的重大风险”。
+7. 输出结构固定为：
+
+一、终审意见
+（一段清晰结论，说明是否建议签署或需修改后推进）
+
+二、主要依据
+（用自然语言概括关键问题和原因，避免逐条机械罗列）
+
+三、处理建议
+（给出下一步处理建议）
+"""
+    print(f"[终审提示词] 构建完成，总长度：{len(prompt)} 字符")
+    return prompt
+
+
 def build_template_based_audit_prompt(differences: dict, standpoint: str = "liandong") -> str:
     """
     构建基于模板的审核提示词（只审核填写项）
