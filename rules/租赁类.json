@@ -1,5 +1,5 @@
 {
-  "category": "厂房租赁合同补充协议",
+  "category": "租赁类",
   "description": "厂房租赁合同补充协议规则，来源于法务部AI工具厂房合同审核要点初稿",
   "source": "tests\\data\\contracts\\【法务部AI工具】厂房合同审核要点（初稿）.xlsx",
   "conversion": "一行Excel审核要点对应一条JSON规则；description使用审核要点中非参考文本原文；suggestion优先使用参考文本/参考表述，无参考文本时根据规则名称和审核要点生成。",
