@@ -30,6 +30,7 @@ from app.parsers.header_comparator import compare_headers
 from app.config.settings import TIANYANCHA_API_TOKEN, ENABLE_COMPANY_VALIDATION, SKIP_LIANDONG_VALIDATION
 from app.core.ai_risk_parser import parse_ai_risks
 from app.parsers.audit_locations import attach_docx_location
+from app.core.rules import infer_rule_category, list_rule_categories
 
 app = FastAPI()
 
@@ -128,6 +129,24 @@ async def root():
     except FileNotFoundError:
         print(f"[ERROR] 前端页面不存在：{TEMPLATE_PATH}")
         raise HTTPException(status_code=404, detail="前端页面文件不存在")
+
+
+@app.get("/api/rule-categories")
+async def get_rule_categories():
+    """动态返回 rules 目录下可用的业务规则分类。"""
+    return {"categories": list_rule_categories()}
+
+
+@app.post("/api/rules/infer-category")
+async def infer_rule_category_api(file: UploadFile = File(...)):
+    """上传合同后自动识别最可能适用的规则分类。"""
+    from app.parsers.document_parser import extract_contract_text
+
+    content = await read_upload_file_limited(file, MAX_AUDIT_FILE_SIZE)
+    text = extract_contract_text(content, file.filename)
+    if not text or len(text.strip()) < 10:
+        raise HTTPException(status_code=400, detail="文件内容过少或无法解析，无法识别业务类型")
+    return infer_rule_category(text, file.filename)
 
 @app.post("/upload", response_class=HTMLResponse)
 async def upload_file(file: UploadFile = File(...)):
@@ -301,7 +320,7 @@ async def audit_contract_new(
     参数:
     - file: 上传的合同文件
     - template_path: 模板路径（可选，用于模板校验和推断规则分类）
-    - contract_category: 合同分类（可选，直接指定规则分类，如"厂房定制类"、"物业类"、"保安类"）
+    - contract_category: 合同分类（可选，直接指定 rules 目录中的规则分类）
                        当指定此项时，可独立于模板使用规则审核
     """
     print(f"\n[API] 收到审核请求：{file.filename}, 模板: {template_path}, 分类: {contract_category}")
@@ -724,7 +743,7 @@ async def audit_contract_stream(
     - file: 上传的合同文件（补充协议）
     - main_contract: 主合同文件（可选，用于抬头对比）
     - template_path: 模板路径（可选，用于模板校验和推断规则分类）
-    - contract_category: 合同分类（可选，直接指定规则分类，如"厂房定制类"、"物业类"、"保安类"）
+    - contract_category: 合同分类（可选，直接指定 rules 目录中的规则分类）
                        当指定此项时，可独立于模板使用规则审核
     """
     # 默认使用联东方立场
@@ -751,7 +770,9 @@ async def audit_contract_stream(
             extracted_category = parts[0]
             # 映射到规则文件名
             category_map = {
-                '厂房定制类': '厂房定制类',
+                '厂房定制/销售合同补充协议': '厂房定制/销售合同补充协议',
+                '厂房定制销售合同补充协议': '厂房定制/销售合同补充协议',
+                '厂房租赁合同补充协议': '厂房租赁合同补充协议',
                 '物业类': '物业类',
                 '保安类': '保安类'
             }
@@ -893,6 +914,31 @@ async def audit_contract_stream(
             yield f"data: {json.dumps({'type': 'extract_text_complete', 'message': f'文本提取完成，共 {len(contract_text)} 字符', 'progress': 40})}\n\n"
             await asyncio.sleep(0.1)
 
+            effective_category = final_category
+
+            if not effective_category and not template_path:
+                inferred = infer_rule_category(contract_text, filename)
+                effective_category = inferred.get("category")
+                if effective_category:
+                    print(f"[API] 自动识别合同分类: {effective_category}, 置信度: {inferred.get('confidence')}")
+                    yield sse_event({
+                        'type': 'rule_category_inferred',
+                        'category': effective_category,
+                        'confidence': inferred.get('confidence', 0),
+                        'reasons': inferred.get('reasons', []),
+                        'candidates': inferred.get('candidates', []),
+                    })
+                else:
+                    print("[API] 未能可靠识别合同分类，将仅使用通用规则")
+                    yield sse_event({
+                        'type': 'rule_category_inferred',
+                        'category': None,
+                        'confidence': 0,
+                        'reasons': [],
+                        'candidates': inferred.get('candidates', []),
+                    })
+                await asyncio.sleep(0.1)
+
             # 4. 检测联东相关方（如果用户未确认跳过）
             if not skip_party_check:
                 from app.core.audit_engine import LIANDONG_KEYWORDS
@@ -956,9 +1002,9 @@ async def audit_contract_stream(
             await asyncio.sleep(0.1)
             try:
                 rule_results = filter_header_duplicate_risks(
-                    run_rule_audit(contract_text, category=final_category, file_content=content, filename=filename)
+                    run_rule_audit(contract_text, category=effective_category, file_content=content, filename=filename)
                 )
-                yield f"data: {json.dumps({'type': 'rule_audit', 'progress': 65, 'results': rule_results, 'count': len(rule_results), 'category': final_category or '默认'})}\n\n"
+                yield f"data: {json.dumps({'type': 'rule_audit', 'progress': 65, 'results': rule_results, 'count': len(rule_results), 'category': effective_category or '默认'})}\n\n"
                 await asyncio.sleep(0.1)
             except Exception as e:
                 yield f"data: {json.dumps({'type': 'progress', 'step': 'rule_audit', 'message': f'规则审核出错: {str(e)}'})}\n\n"
