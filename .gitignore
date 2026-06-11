@@ -32,7 +32,14 @@ temp/               # 临时文件
 __pycache__/        # Python 缓存（根目录）
 .antigravitycli/    # Antigravity CLI 工具
 # Figma UI design archive
-archive/figma_ui_design/
+archive/figma_ui_design/*
+!archive/figma_ui_design/Figma UI Redesign Proposal/
+archive/figma_ui_design/Figma UI Redesign Proposal/*
+!archive/figma_ui_design/Figma UI Redesign Proposal/src/
+archive/figma_ui_design/Figma UI Redesign Proposal/src/*
+!archive/figma_ui_design/Figma UI Redesign Proposal/src/app/
+archive/figma_ui_design/Figma UI Redesign Proposal/src/app/*
+!archive/figma_ui_design/Figma UI Redesign Proposal/src/app/App.tsx
 
 # Environment
 .env
