@@ -151,6 +151,8 @@ def test_generation_omits_change_statement_without_specific_reason(monkeypatch):
     assert "现乙方申请占用厂房周边场地，双方就相关事项作出如下补充约定。" in text
     assert "申请就场地占用作出补充约定" not in text
     assert "一、乙方申请占用厂房周边场地" in text
+    assert "甲方书面确认" in text
+    assert "乙方自行承担并赔偿甲方" in text
 
 
 def test_generation_uses_generic_original_contract_statement_when_subject_not_in_main(monkeypatch):
@@ -283,6 +285,7 @@ def test_generation_uses_matched_rule_reference_text_without_ai_rewrite(monkeypa
 
     assert f"一、{reference_text}" in text
     assert "AI 改写后的条款" not in text
+    assert "甲方书面确认" not in text
     assert result["source_summary"]["rule_generation"]["matched_rule_count"] == 1
     assert result["source_summary"]["rule_generation"]["matched_rules"][0]["source_field"] == "reference_text"
 
@@ -349,15 +352,12 @@ def test_generation_skips_general_rule_suggestion_when_reference_text_missing(mo
 
 
 def test_generation_skips_rule_reference_when_category_confidence_low(monkeypatch):
-    def fail_run_rule_audit(*args, **kwargs):
-        raise AssertionError("低置信度分类不应进入规则命中")
-
     monkeypatch.setattr(
         generator_module,
         "infer_rule_category",
         lambda *args, **kwargs: {"category": "租赁类", "confidence": 0.62, "reasons": ["命中规则关键词"]},
     )
-    monkeypatch.setattr(generator_module, "run_rule_audit", fail_run_rule_audit)
+    monkeypatch.setattr(generator_module, "run_rule_audit", lambda *args, **kwargs: [])
     monkeypatch.setattr(generator_module, "DEEPSEEK_API_KEY", "")
 
     result = supplement_generator.generate(requirement_text="客户要求占用厂房周边的场地")
@@ -365,11 +365,28 @@ def test_generation_skips_rule_reference_when_category_confidence_low(monkeypatc
     rule_generation = result["source_summary"]["rule_generation"]
 
     assert "客户要求占用厂房周边的场地" in text
+    assert "甲方书面确认" in text
     assert rule_generation["category"] == "租赁类"
     assert rule_generation["confidence"] == 0.62
     assert rule_generation["status"] == "low_confidence"
     assert rule_generation["matched_rule_count"] == 0
     assert "未能稳定识别" in rule_generation["message"]
+
+
+def test_generation_uses_rule_reference_when_low_confidence_category_has_explicit_match(monkeypatch):
+    monkeypatch.setattr(generator_module, "DEEPSEEK_API_KEY", "")
+
+    result = supplement_generator.generate(requirement_text="客户要求占用厂房周边的场地")
+    text = extract_generated_text(result)
+    rule_generation = result["source_summary"]["rule_generation"]
+
+    assert "甲方同意乙方使用厂房东侧齐平处不超过【】平的空地自行使用" in text
+    assert "甲方书面确认" not in text
+    assert rule_generation["category"] == "厂房定制类"
+    assert rule_generation["confidence"] == 0.48
+    assert rule_generation["status"] == "matched_low_confidence"
+    assert rule_generation["matched_rule_count"] == 1
+    assert rule_generation["matched_rules"][0]["name"] == "场地占用"
 
 
 def test_generation_prefers_enhanced_scanned_main_contract_header(monkeypatch):

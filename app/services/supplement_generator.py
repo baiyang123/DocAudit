@@ -69,6 +69,7 @@ class SupplementGenerator:
         )
         clause_info = self._extract_clause_info(requirement_text, draft_text, ai_generation_info)
         clause_info = self._apply_rule_reference_clauses(clause_info, rule_generation_context)
+        clause_info = self._apply_liandong_protection_to_unmatched_clauses(clause_info, rule_generation_context)
         clause_info["main_text"] = main_text
         clause_info["can_reference_original_clause"] = self._clause_exists_in_text(
             clause_info.get("original_clause", ""),
@@ -231,6 +232,7 @@ class SupplementGenerator:
         text = self._clean_clause(value or "")
         if not text:
             return ""
+        text = text.split("乙方实施前应取得甲方书面确认", 1)[0].strip()
         text = re.sub(r"^一、", "", text).strip()
         patterns = [
             r"(?:甲方|乙方|客户)?(?:要求|申请)(.+)",
@@ -328,7 +330,7 @@ class SupplementGenerator:
         category = inferred.get("category")
         confidence = inferred.get("confidence", 0)
         reasons = inferred.get("reasons", [])
-        if not category or confidence < GENERATION_RULE_CONFIDENCE_THRESHOLD:
+        if not category:
             return {
                 "category": category,
                 "confidence": confidence,
@@ -338,7 +340,7 @@ class SupplementGenerator:
                 "matched_rules": [],
             }
 
-        matched = run_rule_audit(source_text, category=category) if category else []
+        matched = run_rule_audit(source_text, category=category)
 
         generation_rules = []
         for item in matched:
@@ -366,8 +368,8 @@ class SupplementGenerator:
         return {
             "category": category,
             "confidence": confidence,
-            "status": "matched" if generation_rules else "no_rule_reference",
-            "message": "",
+            "status": "matched" if confidence >= GENERATION_RULE_CONFIDENCE_THRESHOLD else "matched_low_confidence" if generation_rules else "low_confidence",
+            "message": "" if generation_rules or confidence >= GENERATION_RULE_CONFIDENCE_THRESHOLD else "未能稳定识别补充协议规则分类，本次生成未套用分类规则参考文本，生成后将继续自动审核。",
             "reasons": reasons,
             "matched_rules": generation_rules,
         }
@@ -409,6 +411,55 @@ class SupplementGenerator:
         updated["rule_generation_applied"] = True
         updated["rule_generation_category"] = rule_context.get("category")
         return updated
+
+    def _apply_liandong_protection_to_unmatched_clauses(
+        self,
+        clause_info: Dict[str, Any],
+        rule_context: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        if clause_info.get("rule_generation_applied"):
+            return clause_info
+
+        updated = dict(clause_info or {})
+        clauses = updated.get("clauses")
+        if isinstance(clauses, list) and clauses:
+            protected_clauses = []
+            for clause in clauses:
+                if not isinstance(clause, dict):
+                    continue
+                item = dict(clause)
+                key = "changed_clause" if item.get("changed_clause") else "extra_clause"
+                if item.get(key):
+                    item[key] = self._append_liandong_protection(item[key])
+                protected_clauses.append(item)
+            updated["clauses"] = protected_clauses
+            first = protected_clauses[0] if protected_clauses else {}
+            updated["changed_clause"] = first.get("changed_clause", "")
+            updated["extra_clause"] = first.get("extra_clause", "")
+            updated["liandong_protection_applied"] = True
+            updated["rule_generation_status"] = rule_context.get("status")
+            return updated
+
+        for key in ["changed_clause", "extra_clause"]:
+            if updated.get(key):
+                updated[key] = self._append_liandong_protection(updated[key])
+                updated["liandong_protection_applied"] = True
+                updated["rule_generation_status"] = rule_context.get("status")
+                return updated
+        return updated
+
+    def _append_liandong_protection(self, clause: str) -> str:
+        clause = self._clean_clause(clause)
+        if not clause:
+            return clause
+        protection = (
+            "乙方实施前应取得甲方书面确认，并不得影响甲方及园区正常管理、通行、安全、消防、"
+            "相邻权利人权益或原合同项下甲方其他权利；如因此产生任何费用、损失、处罚或第三方索赔，"
+            "均由乙方自行承担并赔偿甲方因此遭受的全部损失。"
+        )
+        if "甲方书面确认" in clause and "乙方自行承担" in clause:
+            return clause
+        return f"{clause} {protection}"
 
     def _extract_generation_info_with_ai(
         self,
@@ -476,6 +527,7 @@ class SupplementGenerator:
 6. 多个独立事项拆成多个 clauses，顺序应符合用户要求或草稿顺序。
 7. fields 只填写材料中明确出现或可从主合同/草稿中稳定识别的信息。
 8. 如果【命中规则参考文本】不为空，clauses 中对应条款必须逐字使用该参考文本，不得优化、改写、压缩、扩写或替换表述；参考文本中的【】待填写项也必须原样保留。
+9. 如果【命中规则参考文本】为空，应站在甲方/联东方立场生成条款，加入必要的书面确认、不得影响园区管理/安全/消防/相邻权益、费用损失及第三方索赔由乙方承担等风险规避表述；不得新增用户未表达的金额、期限或解除权。
 
 输出 JSON schema:
 {{
