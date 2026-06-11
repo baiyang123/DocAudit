@@ -8,6 +8,7 @@ import requests
 from docx import Document
 
 from app.config.settings import DEEPSEEK_API_KEY, DEEPSEEK_API_URL
+from app.core.rules import infer_rule_category, run_rule_audit
 from app.parsers.header_comparator import header_comparator
 
 
@@ -52,13 +53,21 @@ class SupplementGenerator:
             prefer_enhanced=bool(main_context.get("is_scanned")),
         )
         draft_info = header_comparator.extract_supplement_info(draft_text) if draft_text else {}
+        rule_generation_context = self._build_rule_generation_context(
+            requirement_text=requirement_text,
+            draft_text=draft_text,
+            main_text=main_text,
+            filename=draft_filename or main_contract_filename,
+        )
         ai_generation_info = self._extract_generation_info_with_ai(
             requirement_text=requirement_text,
             draft_text=draft_text,
             main_text=main_text,
             template_text=template_text,
+            rule_generation_context=rule_generation_context,
         )
         clause_info = self._extract_clause_info(requirement_text, draft_text, ai_generation_info)
+        clause_info = self._apply_rule_reference_clauses(clause_info, rule_generation_context)
         clause_info["main_text"] = main_text
         clause_info["can_reference_original_clause"] = self._clause_exists_in_text(
             clause_info.get("original_clause", ""),
@@ -96,6 +105,19 @@ class SupplementGenerator:
                 "main_contract_scanned": bool(main_context.get("is_scanned")),
                 "main_contract_warnings": main_context.get("warnings", []),
                 "main_contract_cache_hit": bool(main_context.get("cache_hit")),
+                "rule_generation": {
+                    "category": rule_generation_context.get("category"),
+                    "confidence": rule_generation_context.get("confidence", 0),
+                    "matched_rule_count": len(rule_generation_context.get("matched_rules", [])),
+                    "matched_rules": [
+                        {
+                            "id": item.get("id"),
+                            "name": item.get("name"),
+                            "source_field": item.get("source_field"),
+                        }
+                        for item in rule_generation_context.get("matched_rules", [])
+                    ],
+                },
             },
         }
 
@@ -156,20 +178,85 @@ class SupplementGenerator:
                     )
                 )
             elif text.startswith("现因"):
-                can_reference = bool(clause_info.get("can_reference_original_clause"))
-                reason = clause_info.get("reason", "").strip() or "双方协商一致"
-                subject = clause_info.get("subject", "").strip() or "相关事项"
-                if can_reference:
-                    statement = f"现因{reason}，申请就原合同约定的{subject}作出变更。"
+                statement = self._build_change_statement(clause_info)
+                if statement:
+                    self._set_paragraph_text(para, statement)
                 else:
-                    statement = f"现因{reason}，申请就{subject}作出补充约定。"
-                self._set_paragraph_text(
-                    para,
-                    statement
-                )
+                    self._delete_paragraph(para)
 
         dynamic_count = self._replace_dynamic_clause_placeholders(doc, clause_info)
         self._renumber_fixed_clauses(doc, dynamic_count)
+
+    def _build_change_statement(self, clause_info: Dict[str, Any]) -> str:
+        reason = self._clean_reason(clause_info.get("reason", ""))
+        if not reason:
+            matter = self._extract_application_matter(clause_info)
+            if matter:
+                return f"现乙方申请{matter}，双方就相关事项作出如下补充约定。"
+            return "现双方就相关事项作出如下补充约定。"
+
+        reason_prefix = f"现因{reason}，" if reason else "现"
+
+        if clause_info.get("can_reference_original_clause"):
+            subject = self._subject_confirmed_in_main_contract(clause_info)
+            if subject:
+                return f"{reason_prefix}申请就原合同约定的{subject}作出变更。"
+            return f"{reason_prefix}申请就原合同作出变更。"
+
+        return f"{reason_prefix}申请就原合同作出变更。"
+
+    def _extract_application_matter(self, clause_info: Dict[str, Any]) -> str:
+        for clause in clause_info.get("clauses") or []:
+            if not isinstance(clause, dict):
+                continue
+            value = (clause.get("changed_clause") or clause.get("extra_clause") or "").strip()
+            matter = self._extract_application_matter_from_text(value)
+            if matter:
+                return matter
+
+        for key in ["changed_clause", "extra_clause"]:
+            matter = self._extract_application_matter_from_text(clause_info.get(key, ""))
+            if matter:
+                return matter
+        subject = (clause_info.get("subject") or "").strip()
+        if subject and subject not in {"相关事项", "测试事项"}:
+            return subject
+        return ""
+
+    def _extract_application_matter_from_text(self, value: str) -> str:
+        text = self._clean_clause(value or "")
+        if not text:
+            return ""
+        text = re.sub(r"^一、", "", text).strip()
+        patterns = [
+            r"(?:甲方|乙方|客户)?(?:要求|申请)(.+)",
+            r"(?:甲方|乙方|客户)?需(?:要)?(.+)",
+        ]
+        for pattern in patterns:
+            match = re.match(pattern, text)
+            if match:
+                matter = self._clean_clause(match.group(1))
+                return matter
+        return text if len(text) <= 40 else ""
+
+    def _clean_reason(self, reason: str) -> str:
+        reason = self._clean_clause(reason or "")
+        generic_reasons = {"双方协商一致", "经双方协商一致", "双方一致同意", "相关事项", "业务安排调整"}
+        return "" if reason in generic_reasons else reason
+
+    def _subject_confirmed_in_main_contract(self, clause_info: Dict[str, Any]) -> str:
+        subject = (clause_info.get("subject") or "").strip()
+        main_text = clause_info.get("main_text", "")
+        if subject and subject in main_text:
+            return subject
+
+        for clause in clause_info.get("clauses") or []:
+            if not isinstance(clause, dict):
+                continue
+            original_clause = (clause.get("original_clause") or "").strip()
+            if original_clause and self._clause_exists_in_text(original_clause, main_text):
+                return subject
+        return ""
 
     def _extract_clause_info(self, requirement_text: str, draft_text: str, ai_generation_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         draft_info = self._extract_clause_info_from_single_text(draft_text)
@@ -209,12 +296,102 @@ class SupplementGenerator:
 
         return result
 
+    def _build_rule_generation_context(
+        self,
+        requirement_text: str,
+        draft_text: str,
+        main_text: str,
+        filename: str = "",
+    ) -> Dict[str, Any]:
+        """Find generation-ready rule references from the user's materials."""
+        source_text = "\n".join(
+            text for text in [requirement_text or "", draft_text or ""] if text.strip()
+        )
+        if not source_text.strip():
+            return {"category": None, "confidence": 0, "matched_rules": []}
+
+        inference_text = "\n".join(
+            text for text in [source_text, (main_text or "")[:4000]] if text.strip()
+        )
+        inferred = infer_rule_category(inference_text, filename or "")
+        category = inferred.get("category")
+        matched = run_rule_audit(source_text, category=category) if category else []
+
+        generation_rules = []
+        for item in matched:
+            reference_text = (item.get("reference_text") or "").strip()
+            suggestion = (item.get("suggestion") or "").strip()
+            is_general_rule = item.get("rule_category") == "通用"
+            if is_general_rule and not reference_text:
+                continue
+            reference = reference_text or suggestion
+            if not reference:
+                continue
+            source_field = "reference_text" if reference_text else "suggestion"
+            generation_rules.append({
+                "id": item.get("id"),
+                "name": item.get("name"),
+                "category": category,
+                "rule_category": item.get("rule_category"),
+                "description": item.get("description", ""),
+                "matched_content": item.get("matched_content", ""),
+                "reference_text": reference,
+                "source_field": source_field,
+                "reference_placeholders": item.get("reference_placeholders", []),
+            })
+
+        return {
+            "category": category,
+            "confidence": inferred.get("confidence", 0),
+            "reasons": inferred.get("reasons", []),
+            "matched_rules": generation_rules,
+        }
+
+    def _apply_rule_reference_clauses(self, clause_info: Dict[str, Any], rule_context: Dict[str, Any]) -> Dict[str, Any]:
+        matched_rules = rule_context.get("matched_rules") or []
+        if not matched_rules:
+            return clause_info
+
+        rule_clauses = []
+        for rule in matched_rules:
+            reference = (rule.get("reference_text") or "").strip()
+            if not reference:
+                continue
+            rule_clauses.append({
+                "type": "supplement",
+                "reference_confirmed": False,
+                "clause_number": "",
+                "original_clause": "",
+                "changed_clause": reference,
+                "extra_clause": "",
+                "source": "rule_reference",
+                "rule_id": rule.get("id"),
+                "rule_name": rule.get("name"),
+                "source_field": rule.get("source_field"),
+                "reference_placeholders": rule.get("reference_placeholders", []),
+            })
+
+        if not rule_clauses:
+            return clause_info
+
+        updated = dict(clause_info or {})
+        updated["clauses"] = rule_clauses
+        first = rule_clauses[0]
+        updated["changed_clause"] = first.get("changed_clause", "")
+        updated["extra_clause"] = ""
+        updated["original_clause"] = ""
+        updated["clause_number"] = ""
+        updated["rule_generation_applied"] = True
+        updated["rule_generation_category"] = rule_context.get("category")
+        return updated
+
     def _extract_generation_info_with_ai(
         self,
         requirement_text: str,
         draft_text: str,
         main_text: str,
         template_text: str,
+        rule_generation_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         if not DEEPSEEK_API_KEY or not ((requirement_text or "").strip() or (draft_text or "").strip()):
             return {}
@@ -224,6 +401,7 @@ class SupplementGenerator:
             draft_text=draft_text,
             main_text=main_text,
             template_text=template_text,
+            rule_generation_context=rule_generation_context,
         )
         headers = {
             "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
@@ -258,7 +436,9 @@ class SupplementGenerator:
         draft_text: str,
         main_text: str,
         template_text: str,
+        rule_generation_context: Optional[Dict[str, Any]] = None,
     ) -> str:
+        rule_context_text = self._format_rule_generation_context(rule_generation_context)
         return f"""
 请根据【用户自然语言要求】、【补充协议草稿】、【主合同文本】和【补充协议模板】生成补充协议结构化内容。
 
@@ -270,6 +450,7 @@ class SupplementGenerator:
 5. 可以根据用户口语和草稿整理为正式协议条款，但不得编造金额、日期、主体、房号、面积、违约责任等实质信息。
 6. 多个独立事项拆成多个 clauses，顺序应符合用户要求或草稿顺序。
 7. fields 只填写材料中明确出现或可从主合同/草稿中稳定识别的信息。
+8. 如果【命中规则参考文本】不为空，clauses 中对应条款必须逐字使用该参考文本，不得优化、改写、压缩、扩写或替换表述；参考文本中的【】待填写项也必须原样保留。
 
 输出 JSON schema:
 {{
@@ -282,7 +463,7 @@ class SupplementGenerator:
     "房产位置": "",
     "签约面积": ""
   }},
-  "reason": "变更或补充原因，没有则写双方协商一致",
+  "reason": "变更或补充原因；没有具体原因则留空，不要写双方协商一致",
   "subject": "事项主题，没有则写相关事项",
   "clauses": [
     {{
@@ -299,6 +480,9 @@ class SupplementGenerator:
 【补充协议模板】
 {self._limit_text(template_text, 4000)}
 
+【命中规则参考文本】
+{rule_context_text}
+
 【用户自然语言要求】
 {self._limit_text(requirement_text, 4000)}
 
@@ -308,6 +492,26 @@ class SupplementGenerator:
 【主合同文本】
 {self._limit_text(main_text, 12000)}
 """.strip()
+
+    def _format_rule_generation_context(self, rule_generation_context: Optional[Dict[str, Any]]) -> str:
+        matched_rules = (rule_generation_context or {}).get("matched_rules") or []
+        if not matched_rules:
+            return "无"
+
+        blocks = []
+        for index, rule in enumerate(matched_rules, start=1):
+            reference = (rule.get("reference_text") or "").strip()
+            if not reference:
+                continue
+            blocks.append(
+                "\n".join([
+                    f"{index}. 规则：{rule.get('name') or rule.get('id') or '未命名规则'}",
+                    f"来源字段：{rule.get('source_field') or 'reference_text'}",
+                    "参考文本（必须逐字使用，不得优化改写）：",
+                    reference,
+                ])
+            )
+        return "\n\n".join(blocks) if blocks else "无"
 
     def _normalize_ai_generation_info(self, data: Dict[str, Any]) -> Dict[str, Any]:
         normalized = self._normalize_ai_clause_info(data)
@@ -364,7 +568,7 @@ class SupplementGenerator:
 
 输出 JSON schema:
 {{
-  "reason": "变更或补充原因，没有则空字符串",
+  "reason": "变更或补充原因，没有具体原因则空字符串，不要写双方协商一致",
   "subject": "事项主题，没有则空字符串",
   "clauses": [
     {{
@@ -382,6 +586,7 @@ class SupplementGenerator:
 2. 用户只是列出新增事项、补充约定、测试项、若干条内容，type 用 supplement，不要强行补原合同条款。
 3. 多个事项应拆成多个 clauses。
 4. changed_clause/extra_clause 必须使用规范协议表述，但不得新增金额、日期、主体、违约责任等实质内容。
+5. reason 只填写用户明确表达的原因；用户没有说原因时必须留空。
 
 用户输入:
 {requirement_text}

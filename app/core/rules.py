@@ -112,7 +112,8 @@ def load_rules_from_file(file_path: str) -> List[Rule]:
                 review_point_raw=rule_config.get('review_point_raw', ''),
                 source_row=rule_config.get('source_row'),
                 source_serial=rule_config.get('source_serial'),
-                stage=rule_config.get('stage', '')
+                stage=rule_config.get('stage', ''),
+                rule_category=category
             )
             rules.append(rule)
 
