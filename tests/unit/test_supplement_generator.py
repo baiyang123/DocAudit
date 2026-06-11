@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import app.services.supplement_generator as generator_module
+from app.core.rules import run_rule_audit
 from app.services.supplement_generator import supplement_generator
 
 
@@ -387,6 +388,16 @@ def test_generation_uses_rule_reference_when_low_confidence_category_has_explici
     assert rule_generation["status"] == "matched_low_confidence"
     assert rule_generation["matched_rule_count"] == 1
     assert rule_generation["matched_rules"][0]["name"] == "场地占用"
+    audit_rule_names = [item["name"] for item in run_rule_audit(text, category="厂房定制类")]
+    assert "场地占用" in audit_rule_names
+    assert "自行改造" not in audit_rule_names
+
+
+def test_self_modification_pattern_requires_explicit_modification_intent():
+    text = "客户要求对厂房内部进行自行改造，需提交施工图纸并报批报建"
+    audit_rule_names = [item["name"] for item in run_rule_audit(text, category="厂房定制类")]
+
+    assert "自行改造" in audit_rule_names
 
 
 def test_generation_prefers_enhanced_scanned_main_contract_header(monkeypatch):
