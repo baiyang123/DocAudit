@@ -1032,10 +1032,12 @@ async def audit_contract_stream(
                     if company_validation_results["issues"]:
                         high_issues = [i for i in company_validation_results["issues"] if i.get("level") == "high"]
                         if high_issues:
-                            issue_names = [i.get("contract_name", "") for i in high_issues]
-                            separator = "、"
-                            names_str = separator.join(issue_names)
-                            yield f"data: {json.dumps({'type': 'warning', 'message': f'发现以下公司名称可能存在错误: {names_str}'})}\n\n"
+                            issue_names = [
+                                str(i.get("contract_name") or i.get("official_name") or "未知主体")
+                                for i in high_issues
+                            ]
+                            names_str = "、".join(issue_names)
+                            yield f"data: {json.dumps({'type': 'warning', 'message': f'发现主体核验高风险: {names_str}'})}\n\n"
 
                 except Exception as e:
                     print(f"[API] 公司名称验证出错: {e}")

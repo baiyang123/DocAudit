@@ -19,6 +19,13 @@ class CompanyValidator:
         "联东投资", "联东U谷", "联东物业"
     ]
 
+    DISHONEST_WARNING_CODES = {
+        300005: "天眼查失信人接口未开通或无权限访问",
+        300006: "天眼查账户余额不足，无法查询失信人信息",
+        300007: "天眼查失信人接口剩余次数不足",
+        300011: "当前IP无权限访问天眼查失信人接口",
+    }
+
     def __init__(self, api_token: str = None):
         """
         初始化验证器
@@ -258,9 +265,77 @@ class CompanyValidator:
                     "suggestion": self._get_suggestion(verification)
                 })
 
+            if not mock_mode:
+                self._attach_dishonest_check(result, verification, company_name)
+
             results.append(result)
 
         return results
+
+    def _attach_dishonest_check(self, result: Dict[str, Any], verification: Dict[str, Any], company_name: str) -> None:
+        """追加失信人查询结果；接口异常只作为警示，不阻断原有工商核验。"""
+        keyword = (
+            verification.get("official_name")
+            or (verification.get("info") or {}).get("name")
+            or company_name
+        )
+        dishonest_result = self.client.search_dishonest_person(keyword, page_size=5, page_num=1)
+        check = self._format_dishonest_check(dishonest_result)
+        result["dishonest_check"] = check
+
+        if check["status"] == "hit":
+            result["status"] = "fail"
+            result["risk_type"] = "dishonest_executor"
+            result["reason"] = f"该主体被列为失信被执行人，天眼查命中 {check['total']} 条记录"
+            result["suggestion"] = "建议谨慎签约，必要时要求对方提供担保、保证金、预付款或其他增信措施；风险未排除前不建议继续签署。"
+        elif check["status"] == "warning" and result.get("status") == "pass":
+            result["status"] = "warning"
+            result["reason"] = check["reason"]
+            result["suggestion"] = "失信被执行人信息未能自动核验，请人工登录天眼查或中国执行信息公开网复核。"
+
+    def _format_dishonest_check(self, api_result: Dict[str, Any]) -> Dict[str, Any]:
+        error_code = api_result.get("error_code", -1)
+        reason = api_result.get("reason") or "未知错误"
+        result = api_result.get("result") or {}
+        items = result.get("items") or []
+        total = result.get("total") or 0
+
+        if error_code == 0:
+            return {
+                "status": "hit" if total > 0 else "pass",
+                "error_code": error_code,
+                "reason": "命中失信被执行人记录" if total > 0 else "未查询到失信被执行人记录",
+                "total": total,
+                "items": [self._extract_dishonest_item(item) for item in items[:5]],
+            }
+
+        if error_code == 300000:
+            return {
+                "status": "pass",
+                "error_code": error_code,
+                "reason": "未查询到失信被执行人记录",
+                "total": 0,
+                "items": [],
+            }
+
+        return {
+            "status": "warning",
+            "error_code": error_code,
+            "reason": self.DISHONEST_WARNING_CODES.get(error_code, reason),
+            "total": 0,
+            "items": [],
+        }
+
+    def _extract_dishonest_item(self, item: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "iname": item.get("iname"),
+            "casecode": item.get("casecode"),
+            "courtname": item.get("courtname"),
+            "performance": item.get("performance"),
+            "disrupttypename": item.get("disrupttypename"),
+            "amountInvolved": item.get("amountInvolved"),
+            "publishdate": item.get("publishdate"),
+        }
 
     def validate_contract(self, file_content: bytes, filename: str, skip_liandong: bool = True, mock_mode: bool = None) -> Dict[str, Any]:
         """
@@ -313,29 +388,36 @@ class CompanyValidator:
         # 汇总结果
         passed = sum(1 for r in results if r.get("status") == "pass")
         failed = sum(1 for r in results if r.get("status") == "fail")
+        warning = sum(1 for r in results if r.get("status") == "warning")
         skipped = sum(1 for r in results if r.get("skip", False))
+        dishonest = sum(1 for r in results if (r.get("dishonest_check") or {}).get("status") == "hit")
 
         # 提取问题
         issues = []
         for r in results:
             if r.get("status") == "fail":
+                dishonest_hit = (r.get("dishonest_check") or {}).get("status") == "hit"
                 issues.append({
-                    "level": "high" if r.get("match_type") == "not_found" else "medium",
+                    "level": "high" if dishonest_hit or r.get("match_type") == "not_found" else "medium",
+                    "risk_type": r.get("risk_type", "company_validation"),
                     "party_type": r.get("party_type"),
                     "contract_name": r.get("contract_name"),
                     "official_name": r.get("official_name", ""),
                     "reason": r.get("reason"),
-                    "suggestion": r.get("suggestion", "")
+                    "suggestion": r.get("suggestion", ""),
+                    "dishonest_check": r.get("dishonest_check")
                 })
 
         summary = {
             "total": len(results),
             "passed": passed,
             "failed": failed,
+            "warning": warning,
+            "dishonest": dishonest,
             "skipped": skipped
         }
 
-        print(f"[公司验证] 验证完成: 通过{passed}, 失败{failed}, 跳过{skipped}")
+        print(f"[公司验证] 验证完成: 通过{passed}, 失败{failed}, 警示{warning}, 失信{dishonest}, 跳过{skipped}")
 
         return {
             "summary": summary,

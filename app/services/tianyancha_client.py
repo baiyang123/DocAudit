@@ -14,6 +14,7 @@ class TianyanchaClient:
     # 接口配置
     API_816_URL = "http://open.api.tianyancha.com/services/open/search/2.0"  # 接口816 - 更便宜(0.01元/次)
     API_776_URL = "http://open.api.tianyancha.com/services/v4/open/searchV3"  # 接口776 - 备用(0.20元/次)
+    API_843_DISHONEST_URL = "http://open.api.tianyancha.com/services/open/jr/dishonest/2.0"
 
     def __init__(self, api_token: str = None):
         """
@@ -96,6 +97,53 @@ class TianyanchaClient:
 
         # 所有接口都失败
         return {"error_code": -3, "reason": "所有搜索接口均不可用"}
+
+    def search_dishonest_person(self, keyword: str, page_size: int = 5, page_num: int = 1) -> Dict[str, Any]:
+        """
+        查询失信人信息（接口ID: 843）。
+
+        Args:
+            keyword: 公司名称、公司ID、注册号或统一社会信用代码
+            page_size: 每页条数，天眼查最大50条
+            page_num: 当前页数
+        """
+        if not self.api_token:
+            return {"error_code": -1, "reason": "未配置天眼查API Token"}
+        if not keyword or not keyword.strip():
+            return {"error_code": -1, "reason": "失信人查询关键字为空"}
+
+        params = {
+            "keyword": keyword.strip(),
+            "pageSize": max(1, min(int(page_size or 5), 50)),
+            "pageNum": max(1, int(page_num or 1)),
+        }
+
+        try:
+            print(f"[天眼查] 查询失信人: {keyword}")
+            response = self.session.get(
+                self.API_843_DISHONEST_URL,
+                params=params,
+                headers=self._get_headers(),
+                timeout=10
+            )
+            result = response.json()
+            error_code = result.get("error_code", -1)
+
+            if error_code == 0:
+                total = (result.get("result") or {}).get("total", 0)
+                items = (result.get("result") or {}).get("items", []) or []
+                print(f"[天眼查] 失信人查询成功，命中 {total} 条，返回 {len(items)} 条")
+            elif error_code == 300000:
+                print(f"[天眼查] 失信人查询无结果: {keyword}")
+            else:
+                print(f"[天眼查] 失信人查询失败: {result.get('reason', '未知错误')}")
+
+            return result
+
+        except requests.exceptions.Timeout:
+            return {"error_code": -2, "reason": "失信人查询请求超时"}
+        except Exception as e:
+            return {"error_code": -3, "reason": f"失信人查询请求异常: {str(e)}"}
 
     def get_company_baseinfo(self, name: str = None, company_id: int = None) -> Dict[str, Any]:
         """
