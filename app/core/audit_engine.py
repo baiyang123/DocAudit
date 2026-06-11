@@ -295,6 +295,21 @@ def _get_standpoint_instruction(standpoint: str) -> str:
     return instructions.get(standpoint, instructions["liandong"])
 
 
+
+
+def _get_actionable_suggestion_instruction() -> str:
+    """AI 风险项的修改建议要直接可用，避免再二次生成。"""
+    return """
+【修改建议生成要求】
+- “修改建议”不是泛泛审查意见，必须尽量写成可直接放入合同的中文修改文本或条款表述。
+- 如果可以直接替换或补充原条款，请输出完整条款文本，不要只写“建议明确”“建议补充”等说明。
+- 如果存在多个合理处理路径，请在“修改建议”中写“方案一/方案二”，每个方案都给出可直接使用的条款文本，并简单说明适用场景。
+- 如果缺少金额、日期、期限、主体、编号等关键信息，请用【待填写】占位，不要编造事实。
+- 如果该风险不适合通过替换单一条款解决，请在“修改建议”中写清楚处理动作，但仍要尽量给出可落地的沟通或补充表述。
+- 站在当前审查立场控制风险；联东方立场下应优先保留审批、费用承担、违约责任、恢复原状、不得影响园区安全/消防/管理/第三方权益等保护性表述。
+""".strip()
+
+
 def build_audit_prompt(contract_text: str, standpoint: str = "liandong") -> str:
     max_len = 8000
     truncated_text = contract_text[:max_len]
@@ -312,6 +327,8 @@ def build_audit_prompt(contract_text: str, standpoint: str = "liandong") -> str:
 
 【审核任务】
 基于通用法律常识和商业惯例，识别合同中的潜在风险，并给出修改建议。
+
+{_get_actionable_suggestion_instruction()}
 
 【常用法律依据参考】
 - 《民法典》合同编：关于合同效力、履行、违约责任等规定
@@ -334,13 +351,13 @@ def build_audit_prompt(contract_text: str, standpoint: str = "liandong") -> str:
 **法律依据：** 《民法典》第XX条 / 公司法第XX条 / 商业惯例（请具体到条款号）
 **涉及条款：`原合同内容`**
 **风险描述：** 具体描述风险内容
-**修改建议：** 具体建议修改方案
+**修改建议：** 可直接使用的修改文本/条款；多方案时写“方案一/方案二”；信息不足时用【待填写】占位
 
 2. **风险等级：【高/中/低】**
 **法律依据：** 《民法典》第XX条 / 商业惯例
 **涉及条款：`原合同内容`**
 **风险描述：** 具体描述风险内容
-**修改建议：** 具体建议修改方案
+**修改建议：** 可直接使用的修改文本/条款；多方案时写“方案一/方案二”；信息不足时用【待填写】占位
 
 # 总体审核意见
 
@@ -348,6 +365,7 @@ def build_audit_prompt(contract_text: str, standpoint: str = "liandong") -> str:
 
 注意：
 - 每条风险必须包含：风险等级、法律依据、涉及条款、风险描述、修改建议五个部分
+- 修改建议必须是“可用的修改建议”，不要只输出原则性提示；能写条款就直接写完整条款。
 - 法律依据必须具体到条文号（如《民法典》第577条），不要只说"民法典规定"
 - 用 `1. ` `2. ` `3. ` 编号列出每条风险
 - 如果不确定具体条文号，可以写"《民法典》合同编相关规定"或"商业惯例"
@@ -376,7 +394,8 @@ def build_summary_prompt(chunk_results: list, standpoint: str = "liandong") -> s
 【输出要求】
 1. 综合所有片段的审核结果，去重并合并相同或相似的风险点
 2. 按照风险等级（高、中、低）排序输出
-3. 输出格式：
+3. 汇总时保留并优化片段中已经生成的可用修改文本，不要退化成泛泛建议。
+4. 输出格式：
 
 # 风险审核
 
@@ -384,19 +403,19 @@ def build_summary_prompt(chunk_results: list, standpoint: str = "liandong") -> s
 **法律依据：** 《民法典》第XX条 / 商业惯例（请具体到条款号）
 **涉及条款：`原合同内容`**
 **风险描述：** 具体描述风险内容
-**修改建议：** 具体建议修改方案
+**修改建议：** 可直接使用的修改文本/条款；多方案时写“方案一/方案二”；信息不足时用【待填写】占位
 
 2. **风险等级：【高/中/低】**
 **法律依据：** 《民法典》第XX条 / 商业惯例
 **涉及条款：`原合同内容`**
 **风险描述：** 具体描述风险内容
-**修改建议：** 具体建议修改方案
+**修改建议：** 可直接使用的修改文本/条款；多方案时写“方案一/方案二”；信息不足时用【待填写】占位
 
 # 总体审核意见
 
 （综合评价和建议）
 
-4. 语言专业、严谨、易懂
+5. 语言专业、严谨、易懂
 """
     print(f"[汇总提示词] 构建完成，总长度：{len(prompt)} 字符")
     return prompt
@@ -546,6 +565,8 @@ def build_template_based_audit_prompt(differences: dict, standpoint: str = "lian
 2. 填写值与其他条款是否存在冲突
 3. 结合上下文，填写后的完整条款是否存在风险
 
+{_get_actionable_suggestion_instruction()}
+
 【填写项列表】
 {chr(10).join(audit_content_parts)}
 
@@ -560,7 +581,7 @@ def build_template_based_audit_prompt(differences: dict, standpoint: str = "lian
    **风险等级**: 【高/中/低】
    **法律依据**: 《民法典》第XX条 / 商业惯例
    **风险描述**: 具体风险内容
-   **修改建议**: 建议修改方案
+   **修改建议**: 可直接使用的修改文本/条款；多方案时写“方案一/方案二”；信息不足时用【待填写】占位
 
 2. **填写项**: [字段名称]
    **位置**: [段落/表格位置]
@@ -568,7 +589,7 @@ def build_template_based_audit_prompt(differences: dict, standpoint: str = "lian
    **风险等级**: 【高/中/低】
    **法律依据**: 《民法典》第XX条 / 商业惯例
    **风险描述**: 具体风险内容
-   **修改建议**: 建议修改方案
+   **修改建议**: 可直接使用的修改文本/条款；多方案时写“方案一/方案二”；信息不足时用【待填写】占位
 
 # 总体审核意见
 
@@ -577,6 +598,7 @@ def build_template_based_audit_prompt(differences: dict, standpoint: str = "lian
 注意：
 - 只关注填写内容的风险，不需要审核模板固定内容
 - 每条风险必须包含：填写项、位置、填写内容、风险等级、法律依据、风险描述、修改建议
+- 修改建议必须是“可用的修改建议”，不要只输出原则性提示；能写条款就直接写完整条款。
 - 法律依据必须具体到条文号（如《民法典》第577条）
 - 如果填写内容没有明显风险，可以说明"未发现明显风险"
 """
@@ -2211,4 +2233,3 @@ def ai_confirm_template_consistency(template_titles: list, uploaded_titles: list
             "reason": f"AI 判断失败: {str(e)}",
             "confidence": "低"
         }
-
