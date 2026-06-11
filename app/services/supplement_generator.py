@@ -14,6 +14,7 @@ from app.parsers.header_comparator import header_comparator
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_TEMPLATE_PATH = os.path.join(BASE_DIR, "templates", "generation_templates", "补充协议模板.docx")
+GENERATION_RULE_CONFIDENCE_THRESHOLD = 0.78
 
 
 class SupplementGenerator:
@@ -108,6 +109,9 @@ class SupplementGenerator:
                 "rule_generation": {
                     "category": rule_generation_context.get("category"),
                     "confidence": rule_generation_context.get("confidence", 0),
+                    "status": rule_generation_context.get("status", ""),
+                    "message": rule_generation_context.get("message", ""),
+                    "reasons": rule_generation_context.get("reasons", []),
                     "matched_rule_count": len(rule_generation_context.get("matched_rules", [])),
                     "matched_rules": [
                         {
@@ -308,13 +312,32 @@ class SupplementGenerator:
             text for text in [requirement_text or "", draft_text or ""] if text.strip()
         )
         if not source_text.strip():
-            return {"category": None, "confidence": 0, "matched_rules": []}
+            return {
+                "category": None,
+                "confidence": 0,
+                "status": "no_generation_material",
+                "message": "",
+                "reasons": [],
+                "matched_rules": [],
+            }
 
         inference_text = "\n".join(
             text for text in [source_text, (main_text or "")[:4000]] if text.strip()
         )
         inferred = infer_rule_category(inference_text, filename or "")
         category = inferred.get("category")
+        confidence = inferred.get("confidence", 0)
+        reasons = inferred.get("reasons", [])
+        if not category or confidence < GENERATION_RULE_CONFIDENCE_THRESHOLD:
+            return {
+                "category": category,
+                "confidence": confidence,
+                "status": "low_confidence",
+                "message": "未能稳定识别补充协议规则分类，本次生成未套用分类规则参考文本，生成后将继续自动审核。",
+                "reasons": reasons,
+                "matched_rules": [],
+            }
+
         matched = run_rule_audit(source_text, category=category) if category else []
 
         generation_rules = []
@@ -342,8 +365,10 @@ class SupplementGenerator:
 
         return {
             "category": category,
-            "confidence": inferred.get("confidence", 0),
-            "reasons": inferred.get("reasons", []),
+            "confidence": confidence,
+            "status": "matched" if generation_rules else "no_rule_reference",
+            "message": "",
+            "reasons": reasons,
             "matched_rules": generation_rules,
         }
 

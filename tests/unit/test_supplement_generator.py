@@ -348,6 +348,30 @@ def test_generation_skips_general_rule_suggestion_when_reference_text_missing(mo
     assert result["source_summary"]["rule_generation"]["matched_rule_count"] == 0
 
 
+def test_generation_skips_rule_reference_when_category_confidence_low(monkeypatch):
+    def fail_run_rule_audit(*args, **kwargs):
+        raise AssertionError("低置信度分类不应进入规则命中")
+
+    monkeypatch.setattr(
+        generator_module,
+        "infer_rule_category",
+        lambda *args, **kwargs: {"category": "租赁类", "confidence": 0.62, "reasons": ["命中规则关键词"]},
+    )
+    monkeypatch.setattr(generator_module, "run_rule_audit", fail_run_rule_audit)
+    monkeypatch.setattr(generator_module, "DEEPSEEK_API_KEY", "")
+
+    result = supplement_generator.generate(requirement_text="客户要求占用厂房周边的场地")
+    text = extract_generated_text(result)
+    rule_generation = result["source_summary"]["rule_generation"]
+
+    assert "客户要求占用厂房周边的场地" in text
+    assert rule_generation["category"] == "租赁类"
+    assert rule_generation["confidence"] == 0.62
+    assert rule_generation["status"] == "low_confidence"
+    assert rule_generation["matched_rule_count"] == 0
+    assert "未能稳定识别" in rule_generation["message"]
+
+
 def test_generation_prefers_enhanced_scanned_main_contract_header(monkeypatch):
     main_contract = make_docx_bytes(["OCR 质量较差，规则无法稳定抽取"])
 
