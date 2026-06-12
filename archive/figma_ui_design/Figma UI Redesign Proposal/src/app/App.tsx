@@ -413,13 +413,9 @@ export default function App() {
     return riskReplacementDrafts[risk.id] ?? String(risk.replacementText || "");
   };
 
-  const handleApplyRuleReplacement = async (risk: any) => {
-    if (risk.type !== "rule") {
-      toast.info("未能自动识别业务类型，将使用通用规则和 AI 审核。");
-      return;
-    }
+  const handleApplyRiskReplacement = async (risk: any) => {
     if (!risk.location) {
-      toast.error("该规则风险未定位到具体段落，暂不能替换。");
+      toast.error("该风险未定位到具体段落，暂不能替换。");
       return;
     }
     const draft = getRiskReplacementDraft(risk).trim();
@@ -1044,7 +1040,8 @@ export default function App() {
       level: r.level === "高" ? "高" : r.level === "低" ? "低" : "中",
       description: r.description || "AI 智能识别潜在利益偏袒风险点。",
       suggestion: r.suggestion || "",
-      replacementText: "",
+      replacementText: r.replacement_text || r.reference_text || r.suggestion || r.advice || "",
+      replacementSource: r.replacement_text || r.reference_text ? "replacement_text" : (r.suggestion || r.advice ? "suggestion" : ""),
       location: r.location || null
     }));
 
@@ -1382,8 +1379,8 @@ export default function App() {
 
     return (
       <div className="mx-4 mt-3 rounded-xl border border-[#e2e8f0] bg-white p-3 shadow-sm shrink-0 space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 pr-2">
             <div className="flex items-center gap-1.5 text-[#0f172a]">
               <FileCheck className="size-4 text-[#2563eb]" />
               <span className="text-sm font-bold">终审准备</span>
@@ -1395,10 +1392,10 @@ export default function App() {
           <Button
             onClick={handleGenerateFinalReview}
             disabled={isGeneratingFinalReview}
-            className="h-9 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-sm font-bold shrink-0"
+            className="min-h-11 h-auto w-full sm:w-auto min-w-[174px] rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-sm font-bold shrink-0 px-4 py-2.5 leading-none flex-row flex-nowrap whitespace-nowrap overflow-visible"
           >
             {isGeneratingFinalReview ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Sparkles className="mr-1.5 size-4" />}
-            {isGeneratingFinalReview ? "生成中..." : "生成终审意见"}
+            <span className="whitespace-nowrap">{isGeneratingFinalReview ? "生成中..." : "生成终审意见"}</span>
           </Button>
         </div>
 
@@ -1554,14 +1551,25 @@ export default function App() {
             <p className="text-xs text-[#64748b] font-medium uppercase tracking-wider">The Review Desk</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {/* 帮助按钮 */}
           <Drawer open={helpDrawerOpen} onOpenChange={setHelpDrawerOpen} direction="right">
             <DrawerTrigger asChild>
-              <Button variant="ghost" size="sm" className="border-[#e2e8f0] text-sm h-9 text-[#64748b] hover:bg-[#f8fafc] hover:text-[#334155] transition-all rounded-md">
+              <button
+                type="button"
+                style={{
+                  display: "inline-flex",
+                  flexDirection: "row",
+                  flexWrap: "nowrap",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  whiteSpace: "nowrap",
+                }}
+                className="h-9 min-w-[72px] shrink-0 gap-1.5 rounded-md border border-transparent px-3 text-sm font-medium text-[#64748b] transition-all hover:bg-[#f8fafc] hover:text-[#334155]"
+              >
                 <HelpCircle className="size-4" />
-                <span className="hidden sm:inline">帮助</span>
-              </Button>
+                <span className="hidden sm:inline whitespace-nowrap">帮助</span>
+              </button>
             </DrawerTrigger>
             <DrawerContent className="w-full sm:max-w-md">
               <div className="max-h-[85vh] overflow-y-auto">
@@ -1678,9 +1686,9 @@ export default function App() {
           </Drawer>
 
           {(isRunning || isFinished) && (
-            <Button variant="outline" size="sm" onClick={handleResetWorkspace} className="border-[#e2e8f0] text-sm h-9 text-[#334155] hover:bg-[#f8fafc] transition-all rounded-md">
+            <Button variant="outline" size="sm" onClick={handleResetWorkspace} className="border-[#e2e8f0] text-sm h-9 min-w-[118px] text-[#334155] hover:bg-[#f8fafc] transition-all rounded-md flex-row flex-nowrap whitespace-nowrap">
               <RefreshCw className="mr-1.5 size-3" />
-              <span className="hidden sm:inline">上传新合同</span>
+              <span className="hidden sm:inline whitespace-nowrap">上传新合同</span>
             </Button>
           )}
         </div>
@@ -1758,7 +1766,7 @@ export default function App() {
                   ) : (
                     <div className="flex-1 flex flex-col min-h-0 border border-[#e2e8f0] rounded-xl overflow-hidden shadow-sm">
                       {/* 分类滑条 */}
-                      <div className="bg-[#f8fafc] border-b border-[#e2e8f0] p-1.5 flex gap-1 overflow-x-auto shrink-0 scrollbar-none">
+                      <div className="bg-[#f8fafc] border-b border-[#e2e8f0] p-1.5 flex gap-1 overflow-x-auto shrink-0 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
                         {templateCategories.map(cat => (
                           <button
                             key={cat.name}
@@ -2077,34 +2085,34 @@ export default function App() {
               <Tabs value={activeResultTab} onValueChange={setActiveResultTab} className="flex-1 flex flex-col min-h-0">
                 {renderReviewPrepBar()}
 
-                <TabsList className="flex items-center justify-start rounded-xl bg-[#f1f5f9] p-1 border border-[#e2e8f0] mx-4 my-3 h-11 shrink-0 gap-1 overflow-x-auto scrollbar-thin">
+                <TabsList className="flex items-center justify-start rounded-xl bg-[#f1f5f9] p-1 border border-[#e2e8f0] mx-4 my-3 h-11 shrink-0 gap-1 !w-auto max-w-[calc(100%-2rem)] overflow-x-auto overflow-y-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
                   <TabsTrigger 
                     value="blanks" 
-                    className="text-sm font-bold py-1.5 px-3 rounded-lg transition-all text-[#64748b] data-[state=active]:bg-white data-[state=active]:text-[#2563eb] data-[state=active]:shadow-sm focus:outline-none focus:ring-0 focus-visible:ring-0 cursor-pointer whitespace-nowrap flex-1 min-w-fit"
+                    className="text-sm font-bold py-1.5 px-3 rounded-lg transition-all text-[#64748b] data-[state=active]:bg-white data-[state=active]:text-[#2563eb] data-[state=active]:shadow-sm focus:outline-none focus:ring-0 focus-visible:ring-0 cursor-pointer whitespace-nowrap flex-none min-w-fit"
                   >
                     空白项
                   </TabsTrigger>
                   <TabsTrigger 
                     value="risks" 
-                    className="text-sm font-bold py-1.5 px-3 rounded-lg transition-all text-[#64748b] data-[state=active]:bg-white data-[state=active]:text-[#2563eb] data-[state=active]:shadow-sm focus:outline-none focus:ring-0 focus-visible:ring-0 cursor-pointer whitespace-nowrap flex-1 min-w-fit"
+                    className="text-sm font-bold py-1.5 px-3 rounded-lg transition-all text-[#64748b] data-[state=active]:bg-white data-[state=active]:text-[#2563eb] data-[state=active]:shadow-sm focus:outline-none focus:ring-0 focus-visible:ring-0 cursor-pointer whitespace-nowrap flex-none min-w-fit"
                   >
                     警告风险
                   </TabsTrigger>
                   <TabsTrigger 
                     value="company" 
-                    className="text-sm font-bold py-1.5 px-3 rounded-lg transition-all text-[#64748b] data-[state=active]:bg-white data-[state=active]:text-[#2563eb] data-[state=active]:shadow-sm focus:outline-none focus:ring-0 focus-visible:ring-0 cursor-pointer whitespace-nowrap flex-1 min-w-fit"
+                    className="text-sm font-bold py-1.5 px-3 rounded-lg transition-all text-[#64748b] data-[state=active]:bg-white data-[state=active]:text-[#2563eb] data-[state=active]:shadow-sm focus:outline-none focus:ring-0 focus-visible:ring-0 cursor-pointer whitespace-nowrap flex-none min-w-fit"
                   >
                     主体核验
                   </TabsTrigger>
                   <TabsTrigger 
                     value="header" 
-                    className="text-sm font-bold py-1.5 px-3 rounded-lg transition-all text-[#64748b] data-[state=active]:bg-white data-[state=active]:text-[#2563eb] data-[state=active]:shadow-sm focus:outline-none focus:ring-0 focus-visible:ring-0 cursor-pointer whitespace-nowrap flex-1 min-w-fit"
+                    className="text-sm font-bold py-1.5 px-3 rounded-lg transition-all text-[#64748b] data-[state=active]:bg-white data-[state=active]:text-[#2563eb] data-[state=active]:shadow-sm focus:outline-none focus:ring-0 focus-visible:ring-0 cursor-pointer whitespace-nowrap flex-none min-w-fit"
                   >
                     抬头对比
                   </TabsTrigger>
                   <TabsTrigger 
                     value="summary" 
-                    className="text-sm font-bold py-1.5 px-3 rounded-lg transition-all text-[#64748b] data-[state=active]:bg-white data-[state=active]:text-[#2563eb] data-[state=active]:shadow-sm focus:outline-none focus:ring-0 focus-visible:ring-0 cursor-pointer whitespace-nowrap flex-1 min-w-fit"
+                    className="text-sm font-bold py-1.5 px-3 rounded-lg transition-all text-[#64748b] data-[state=active]:bg-white data-[state=active]:text-[#2563eb] data-[state=active]:shadow-sm focus:outline-none focus:ring-0 focus-visible:ring-0 cursor-pointer whitespace-nowrap flex-none min-w-fit"
                   >
                     终审意见
                   </TabsTrigger>
@@ -2174,7 +2182,7 @@ export default function App() {
                       getMergedRisks().map((risk) => {
                         const isHigh = risk.level === "高";
                         const suggestionMeta = getRiskSuggestionMeta(risk);
-                        const canReplaceRuleRisk = risk.type === "rule" && Boolean(risk.location) && Boolean(risk.replacementText);
+                        const canReplaceRisk = Boolean(risk.location) && Boolean(risk.replacementText);
                         const replacementDraft = getRiskReplacementDraft(risk);
                         const issue: ReviewIssue = {
                           id: risk.id,
@@ -2209,7 +2217,7 @@ export default function App() {
                               <p className="mt-1 text-sm text-[#334155] leading-normal">{risk.description}</p>
                             </div>
 
-                            {risk.suggestion && !canReplaceRuleRisk && (
+                            {risk.suggestion && !canReplaceRisk && (
                               <div className={`rounded-lg border px-3 py-2 text-sm leading-relaxed ${suggestionMeta.boxClass}`}>
                                 <div className={`mb-1 font-bold ${suggestionMeta.titleClass}`}>
                                   {suggestionMeta.icon} {suggestionMeta.title}
@@ -2228,11 +2236,11 @@ export default function App() {
                             )}
 
 
-                            {canReplaceRuleRisk && (
+                            {canReplaceRisk && (
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="text-sm font-bold text-[#1e48aa]">💡 修改建议</div>
-                                  <span className="text-xs text-[#64748b]">规则参考文本，可编辑</span>
+                                  <span className="text-xs text-[#64748b]">{risk.type === "ai" ? "AI 建议文本，可编辑" : "规则参考文本，可编辑"}</span>
                                 </div>
                                 <textarea
                                   value={replacementDraft}
@@ -2253,7 +2261,7 @@ export default function App() {
                                   </Button>
                                   <Button
                                     size="sm"
-                                    onClick={() => handleApplyRuleReplacement(risk)}
+                                    onClick={() => handleApplyRiskReplacement(risk)}
                                     disabled={applyingRiskReplacementId === risk.id || !replacementDraft.trim()}
                                     className="bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-sm h-9 font-semibold"
                                   >
@@ -2265,7 +2273,7 @@ export default function App() {
 
                             {renderIssueDecisionControls(
                               issue,
-                              risk.location && !canReplaceRuleRisk ? () => jumpToRiskLocation(risk.location) : undefined,
+                              risk.location && !canReplaceRisk ? () => jumpToRiskLocation(risk.location) : undefined,
                               "定位该条款段落"
                             )}
                           </div>
@@ -2665,17 +2673,17 @@ export default function App() {
                     )}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-nowrap gap-2 shrink-0">
                   {canEdit && (
-                    <Button variant="outline" size="sm" onClick={handleReaudit} className="border-[#e2e8f0] bg-white text-sm h-9 text-[#334155] font-semibold hover:bg-[#f8fafc]">
+                    <Button variant="outline" size="sm" onClick={handleReaudit} className="border-[#e2e8f0] bg-white text-sm h-9 min-w-[98px] text-[#334155] font-semibold hover:bg-[#f8fafc] flex-row flex-nowrap whitespace-nowrap">
                       <RefreshCw className="mr-1 size-3" />
-                      重新扫描
+                      <span className="whitespace-nowrap">重新扫描</span>
                     </Button>
                   )}
                   {canEdit && (
-                    <Button size="sm" onClick={handleDownload} className="bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-sm h-9 font-semibold shadow-sm">
+                    <Button size="sm" onClick={handleDownload} className="bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-sm h-9 min-w-[112px] font-semibold shadow-sm flex-row flex-nowrap whitespace-nowrap">
                       <Download className="mr-1 size-3" />
-                      导出 Word
+                      <span className="whitespace-nowrap">导出 Word</span>
                     </Button>
                   )}
                 </div>

@@ -35,11 +35,16 @@ __pycache__/        # Python 缓存（根目录）
 archive/figma_ui_design/*
 !archive/figma_ui_design/Figma UI Redesign Proposal/
 archive/figma_ui_design/Figma UI Redesign Proposal/*
+!archive/figma_ui_design/Figma UI Redesign Proposal/index.html
+!archive/figma_ui_design/Figma UI Redesign Proposal/package.json
+!archive/figma_ui_design/Figma UI Redesign Proposal/pnpm-lock.yaml
+!archive/figma_ui_design/Figma UI Redesign Proposal/pnpm-workspace.yaml
+!archive/figma_ui_design/Figma UI Redesign Proposal/postcss.config.mjs
+!archive/figma_ui_design/Figma UI Redesign Proposal/vite.config.ts
+!archive/figma_ui_design/Figma UI Redesign Proposal/public/
+!archive/figma_ui_design/Figma UI Redesign Proposal/public/**
 !archive/figma_ui_design/Figma UI Redesign Proposal/src/
-archive/figma_ui_design/Figma UI Redesign Proposal/src/*
-!archive/figma_ui_design/Figma UI Redesign Proposal/src/app/
-archive/figma_ui_design/Figma UI Redesign Proposal/src/app/*
-!archive/figma_ui_design/Figma UI Redesign Proposal/src/app/App.tsx
+!archive/figma_ui_design/Figma UI Redesign Proposal/src/**
 
 # Environment
 .env
